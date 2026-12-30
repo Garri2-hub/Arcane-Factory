@@ -6,7 +6,7 @@ import type { Ent } from './types';
 import { EXTRACTION } from './recipes';
 import { BASE_RADIUS, jobOf, radiusOf, tierOf } from './machines';
 import { checkLine, checkPlace, checkTunnel, clashes, entAt } from './construction';
-import { portsOf, ROUTER_DIRS } from './transport';
+import { flowDir, flowLinked, flowsOf, portsOf, ROUTER_DIRS, type Flow } from './transport';
 import { CHUNK, Feat, Terrain } from './world';
 import { FRAMES, OVER, SMOKE } from './art-buildings';
 import { bakeChunk } from './art-terrain';
@@ -214,28 +214,35 @@ export class GameScene extends Phaser.Scene {
         if (d.kind === 'router') { this.ghost.put(p.x * TILE, p.y * TILE, F.rbase, col); this.ghost.put(p.x * TILE, p.y * TILE, F[`${d.id}_${a.rot}`], col); }
         else {
           this.ghost.put(p.x * TILE, p.y * TILE - OVER, F[`${d.id}_0_off`], col);
-          for (const q of portsOf(d, p.x, p.y, a.rot)) {
-            if (d.kind !== 'nexus') this.ghost.put(q.x * TILE, q.y * TILE, F[`port${q.io === 'out' ? 1 : 0}_${q.d}`], col);
-            const X = (q.x + DX[q.d]) * TILE + 16, Y = (q.y + DY[q.d]) * TILE + 16, dir = q.io === 'out' ? q.d : (q.d + 2) & 3;
-            o.fillStyle(q.io === 'out' ? 0xf2ca58 : 0x8ae2c0, 0.95).fillTriangle(X + DX[dir] * 9, Y + DY[dir] * 9, X - DX[dir] * 5 + DY[dir] * 7, Y - DY[dir] * 5 + DX[dir] * 7, X - DX[dir] * 5 - DY[dir] * 7, Y - DY[dir] * 5 - DX[dir] * 7);
-          }
+          if (d.kind !== 'nexus') for (const q of portsOf(d, p.x, p.y, a.rot)) this.ghost.put(q.x * TILE, q.y * TILE, F[`port${q.io === 'out' ? 1 : 0}_${q.d}`], col);
         }
         // Si el fallo es de sitio, se marcan en rojo intenso solo las casillas que chocan.
         clashes(a.s, d, p.x, p.y).forEach((hit, n) => fill(p.x + (n % d.size), p.y + Math.floor(n / d.size), k.ok, hit ? 0.42 : 0.2));
         edge(p.x, p.y, k.ok, d.size);
         if (d.kind === 'extractor') this.radius(p.x, p.y, d.size, BASE_RADIUS, d.recipes!.filter(r => a.s.unl.recipes.has(r)));
       }
+      this.arrows(a.flows());
     }
     if (a.sel) {
       const e = a.sel, x = e.x * TILE, y = e.y * TILE, n = e.def.size * TILE, q = 9;
       if (e.def.kind === 'extractor' && e.recipe) this.radius(e.x, e.y, e.def.size, radiusOf(e), [e.recipe]);
       o.lineStyle(lw * 1.5, 0xfff0a8, 1);
       for (const [cx, cy, sx, sy] of [[x - 2, y - 2, 1, 1], [x + n + 2, y - 2, -1, 1], [x - 2, y + n + 2, 1, -1], [x + n + 2, y + n + 2, -1, -1]]) { o.lineBetween(cx, cy, cx + q * sx, cy); o.lineBetween(cx, cy, cx, cy + q * sy); }
-      if (e.def.kind === 'tunnel') { const p = a.s.ents.get(e.pair); if (p) o.lineBetween(x + 16, y + 16, p.x * TILE + 16, p.y * TILE + 16); }
+      this.arrows(flowsOf(e.def, e.x, e.y, e.rot, e));
+      if (e.def.kind === 'tunnel') { const p = a.s.ents.get(e.pair); if (p) this.arrows(flowsOf(p.def, p.x, p.y, p.rot, p)); if (p) o.lineBetween(x + 16, y + 16, p.x * TILE + 16, p.y * TILE + 16); }
     } else if (t.kind === 'none' && h) {
       const e = entAt(a.s, h.x, h.y);
       if (e) o.lineStyle(lw, 0xffffff, 0.65).strokeRect(e.x * TILE, e.y * TILE, e.def.size * TILE, e.def.size * TILE);
       else { const f = a.s.world.feat(h.x, h.y); if (f && f !== Feat.Flower && f !== Feat.Bush) o.lineStyle(lw, 0xffffff, 0.5).strokeRect(h.x * TILE, h.y * TILE, TILE, TILE); }
+    }
+  }
+  /** Verde: entra. Amarillo: sale. Apuntan hacia donde avanza el material; con cerco blanco si ya encajan con algo. */
+  private arrows(fs: Flow[]) {
+    const o = this.over, z = this.app.cam.z, k = Math.min(1.5, Math.max(1, 0.9 / z)), beat = Math.sin(this.app.time * 5) * 1.5;
+    for (const f of fs) {
+      const d = flowDir(f), X = (f.x + DX[f.d]) * TILE + 16 + DX[d] * beat, Y = (f.y + DY[f.d]) * TILE + 16 + DY[d] * beat;
+      const tri = (r: number, c: number) => o.fillStyle(c, 1).fillTriangle(X + DX[d] * (8 * k + r * 1.6), Y + DY[d] * (8 * k + r * 1.6), X - DX[d] * (5 * k + r) + DY[d] * (7 * k + r * 1.4), Y - DY[d] * (5 * k + r) + DX[d] * (7 * k + r * 1.4), X - DX[d] * (5 * k + r) - DY[d] * (7 * k + r * 1.4), Y - DY[d] * (5 * k + r) - DX[d] * (7 * k + r * 1.4));
+      tri(2.2, flowLinked(this.app.s, f) ? 0xffffff : 0x14201a); tri(0, f.io === 'out' ? 0xffd23c : 0x3fdc62);
     }
   }
   private radius(x: number, y: number, n: number, r: number, recipes: string[]) {

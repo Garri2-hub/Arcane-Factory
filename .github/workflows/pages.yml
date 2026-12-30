@@ -1,0 +1,45 @@
+# Cada cambio que llega a main se comprueba, se compila y se publica en la dirección de siempre:
+# https://garri2-hub.github.io/Arcane-Factory/
+# Si falla una prueba o la compilación, no se publica nada y la web sigue con la versión anterior.
+name: Publicar Arcane Factory
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'pages-${{ github.ref }}', cancel-in-progress: false }
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Pruebas
+        run: npm test
+      - name: Compilar
+        run: npm run build
+      - name: Mantener también el enlace antiguo /jugar.html
+        run: cp dist/index.html dist/jugar.html
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with: { path: dist }
+  publicar:
+    if: github.event_name != 'pull_request'
+    needs: compilar
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.web.outputs.page_url }}' }
+    steps:
+      - id: web
+        uses: actions/deploy-pages@v5
+      - name: Comprobar que la dirección sirve esta versión
+        env: { WEB: '${{ steps.web.outputs.page_url }}' }
+        run: |
+          echo "Publicado en $WEB"
+          for i in $(seq 1 20); do
+            if curl -fsSL "$WEB?v=$GITHUB_SHA-$i" | grep -q "${GITHUB_SHA:0:7}"; then echo "La web ya tiene la versión ${GITHUB_SHA:0:7}"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::La dirección no muestra la versión nueva. Revisa Settings > Pages > Source: GitHub Actions."; exit 1

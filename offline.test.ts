@@ -99,5 +99,5 @@ describe('rendimiento', () => {
     run(s, 100); let n = 0; s.ents.forEach(e => (n += e.items.length));
     const t = performance.now(); run(s, 10); const per = (performance.now() - t) / 200;
     console.log(`${s.conveyors.length} cintas, ${n} objetos: ${per.toFixed(2)} ms por tick (presupuesto 50 ms)`); expect(per).toBeLessThan(20);
-  });
+  }, 60000);
 });

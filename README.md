@@ -9,7 +9,7 @@ Necesitas [Node.js](https://nodejs.org) 22 o superior.
 ```bash
 npm install
 npm run dev        # desarrollo, abre http://localhost:5173
-npm test           # 90 pruebas del motor
+npm test           # 118 pruebas del motor
 npm run build      # genera dist/index.html, un único archivo
 npm run preview    # sirve la versión final en http://localhost:4173
 npx playwright install chromium && npm run e2e   # prueba en navegador, con preview en marcha
@@ -17,35 +17,35 @@ npx playwright install chromium && npm run e2e   # prueba en navegador, con prev
 
 `dist/index.html` funciona en cualquier alojamiento estático.
 
-## Jugar sin instalar nada
+## Dirección y publicación
 
-Abre `jugar.html` con doble clic. Es el juego ya compilado. Si cambias el código, `npm run build` genera una versión nueva en `dist/index.html`; cópiala encima de `jugar.html`.
+El juego vive siempre en **https://garri2-hub.github.io/Arcane-Factory/** y su código en `Garri2-hub/arcane-factory`. No hace falta ningún otro repositorio ni otra página.
 
-## Subir a GitHub
+`.github/workflows/pages.yml` se encarga de todo: cada cambio que llega a `main` pasa las pruebas, se compila y se publica en esa dirección. Si algo falla, no se publica y la web sigue con la versión anterior. Al final comprueba que la dirección sirve de verdad la versión nueva. En el juego, Menú muestra la versión y el commit publicado.
 
-1. Crea un repositorio vacío en github.com y pulsa «uploading an existing file».
-2. Arrastra todos los archivos de este zip y pulsa «Commit changes».
-3. Para publicarlo: Settings → Pages → «Deploy from a branch» → `main` y `/ (root)`. El juego queda en `https://TU_USUARIO.github.io/TU_REPOSITORIO/jugar.html`.
+Hace falta una vez: Settings → Pages → Build and deployment → Source → **GitHub Actions**.
 
-Si ya tenías el repositorio, sube los archivos igual: GitHub reemplaza los que se llaman igual.
+Si Pages siguiera en «Deploy from a branch», `index.html` carga `jugar.html`, el juego ya compilado, en la misma dirección. Por eso, si cambias el código a mano y no usas Actions, copia `dist/index.html` sobre `jugar.html`.
 
-No subas `node_modules` ni `dist`. Esta versión no incluye la publicación automática, porque GitHub exige que ese archivo esté en la carpeta `.github/workflows`.
+`jugar.html` también se abre con doble clic, sin instalar nada. No subas `node_modules` ni `dist`.
 
 ## Archivos
 
-Versión con todos los archivos en un solo nivel.
+Todos los archivos están en un solo nivel, salvo la publicación automática, que GitHub obliga a guardar en `.github/workflows`.
 
 - Datos: `items`, `recipes`, `rewards`, `buildings`, `techs`, `upgrades`
 - Base de la simulación: `types`, `game`, `grid`, `rng`, `stats`, `world`
 - Sistemas: `machines`, `transport`, `construction`, `inventory`, `nexus`, `progression`, `economy`, `offline`
 - Guardado: `save`, `storage`
 - Dibujo: `scene`, `atlas`, `camera` y los `art-*`
-- Interfaz: `ui`, `nexusPanel`, `statsPanel`, `dom`, `input`, `sound`, `style.css`
+- Interfaz: `ui`, `nexusPanel`, `techTree`, `statsPanel`, `dom`, `input`, `sound`, `style.css`
 - Arranque: `index.html`, `main`, `app`, `debug`
 - Pruebas: los `*.test.ts`, `bot`, `helpers`, `partida-v1.json` y `e2e.mjs`
 
 ## Decisiones importantes
 
+- **Una sola interfaz adaptable.** En pantallas de hasta 760 px de ancho o 500 px de alto los paneles pasan a ocupar casi toda la pantalla; las funciones son las mismas.
+- **Las flechas de entrada y salida salen de las reglas de conexión** (`flowsOf` en `transport.ts`), no del dibujo. `flow.test.ts` las compara con la simulación para cada estructura y orientación.
 - **Phaser 3.90 en lugar de la 4**: la rama 3 está más probada. Phaser solo dibuja; la simulación es propia, sin motor de física.
 - **Sprites generados por código** con una paleta única. No hay recursos externos ni licencias que revisar.
 - **Contribuir paga y no gasta.** Lo que llega a un Nexo se registra, se paga y se queda en el inventario.

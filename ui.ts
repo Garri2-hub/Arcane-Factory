@@ -17,18 +17,23 @@ import { serialize } from './save';
 import { seedFromText } from './rng';
 import { dec, dur, h, num, Panel, type Props } from './dom';
 import { audio, sfx, toggleSound } from './sound';
-import { nexusKey, nexusWindow, type NexusTab } from './nexusPanel';
+import { nexusKey, nexusSum, nexusWindow, type NexusTab } from './nexusPanel';
+import { flowsOf } from './transport';
 import { statsKey, statsWindow, STATE, type StatsTab } from './statsPanel';
 
 type Modal = 'nexus' | 'stats' | 'help' | 'menu' | 'offline' | 'win' | null;
 /** Estas dos ventanas no oscurecen el mundo ni lo bloquean: un clic fuera las cierra. */
 const LIGHT: Modal[] = ['nexus', 'stats'];
+declare const __VERSION__: string;
 const TITLE: Record<Exclude<Modal, null>, string> = { nexus: 'El Nexo', stats: 'Estadísticas', help: 'Cómo se juega', menu: 'Menú', offline: 'Mientras no estabas', win: 'El Nexo despierta' };
+const BADGE: Partial<Record<Exclude<Modal, null>, string>> = { nexus: 'nexo', stats: 'estadisticas', win: 'nexo' };
 const $ = (id: string) => document.getElementById(id)!;
 
 export class UI {
   modal: Modal = null; building = false;
   nexusTab: NexusTab = 'tech'; statsTab: StatsTab = 'prod'; tech = 'ext1'; pinned: string | null = null; confirm = '';
+  /** Tarjeta de tecnología abierta y ampliación del árbol. */
+  card = false; zoom = 1;
   private cat: Category = 'extraccion'; private shownEarned = 0; private shownState: unknown = null;
   private saves: SlotInfo[] | null = null; private report: OfflineReport | null = null; private io = '';
   private panels: Panel[] = []; private wonShown = false; private tipEl = $('tip');
@@ -41,7 +46,7 @@ export class UI {
     const live = (f: () => string) => () => (app.playing ? f() : null);
     P('dock', live(() => 'dock'), () => this.dock());
     P('wallet', live(() => 'wallet'), () => this.wallet());
-    P('build', () => (app.playing && this.building ? this.cat + app.s.unl.buildings.size : null), () => this.buildMenu());
+    P('build', () => (app.playing && this.building ? this.cat + TECHS.filter(t => app.s.techs.has(t.id)).length + app.s.unl.buildings.size : null), () => this.buildMenu());
     P('place', () => (app.playing && app.tool.kind !== 'none' ? (app.tool.kind === 'build' ? app.tool.def.id : 'x') + app.pointer.touch : null), () => this.placing());
     P('inspect', () => (app.playing && app.sel && app.sel.def.kind !== 'nexus' ? this.inspectKey(app.sel) : null), () => this.inspector(app.sel!));
     P('modal', () => this.modalKey(), () => this.modalBody());
@@ -55,7 +60,8 @@ export class UI {
     if (this.app.playing && this.app.s.won && !this.wonShown) { this.wonShown = true; let seen = false; try { seen = localStorage.getItem('af-won-' + this.app.slot) === '1'; localStorage.setItem('af-won-' + this.app.slot, '1'); } catch { /* sin almacenamiento */ } if (!seen) this.open('win'); }
     if (this.app.tool.kind !== 'none') this.building = false;
     for (const p of this.panels) p.refresh();
-    document.body.classList.toggle('placing', this.app.tool.kind !== 'none');
+    const c = document.body.classList; c.toggle('placing', this.app.tool.kind !== 'none');
+    c.toggle('sheet', this.app.playing && (this.building || !!this.modal || (!!this.app.sel && this.app.sel.def.kind !== 'nexus')));
   }
   /** Las ventanas con velo detienen la cámara; las ligeras, no. */
   get blocking() { return !!this.modal && !LIGHT.includes(this.modal); }
@@ -65,9 +71,9 @@ export class UI {
     this.modal = m; this.confirm = ''; this.io = ''; this.hideTip(); if (m === 'menu') void this.loadSaves(); this.refresh();
   }
   toggle(m: Modal) { this.open(this.modal === m ? null : m); }
-  showNexus(tab?: NexusTab) { if (this.modal === 'nexus' && (!tab || tab === this.nexusTab)) { this.open(null); return; } if (tab) this.nexusTab = tab; this.open('nexus'); }
+  showNexus(tab?: NexusTab) { if (this.modal === 'nexus' && (!tab || tab === this.nexusTab)) { this.open(null); return; } if (tab) this.nexusTab = tab; if (this.modal !== 'nexus') this.card = false; this.open('nexus'); }
   showStats(tab?: StatsTab) { if (this.modal === 'stats' && (!tab || tab === this.statsTab)) { this.open(null); return; } if (tab) this.statsTab = tab; this.open('stats'); }
-  showTech(id: string) { this.tech = id; this.nexusTab = 'tech'; this.open('nexus'); }
+  showTech(id: string) { this.tech = id; this.card = true; this.nexusTab = 'tech'; this.open('nexus'); }
   toggleBuild(on = !this.building) { if (this.modal) this.open(null); this.building = on; if (on) { this.app.stop(); this.app.sel = null; } this.hideTip(); this.refresh(); }
   /** Al tocar el mundo se recogen los menús sin bloquear el gesto. */
   closeFloating() { this.building = false; this.hideTip(); if (this.modal && !this.blocking) this.open(null); }
@@ -165,30 +171,33 @@ export class UI {
   private buildMenu() {
     const s = this.app.s, by = (b: BuildingDef) => TECHS.find(t => t.unlock?.buildings?.includes(b.id))!;
     return [
-      h('header', null, h('h3', null, CATEGORIES.find(c => c.id === this.cat)!.name),
+      h('header', null, this.badge('construir'), h('h2', null, CATEGORIES.find(c => c.id === this.cat)!.name),
         h('button.mini', { type: 'button', 'aria-label': 'Derribar', ...this.tip(() => '<b>Derribar</b> (X)<br>Recuperas todo el coste.'), onclick: () => this.demolish() }, this.icon('g_derribar', 20)),
-        h('button.mini', { type: 'button', 'aria-label': 'Cerrar', onclick: () => this.toggleBuild(false) }, this.icon('g_cancelar', 20))),
+        h('button.close', { type: 'button', 'aria-label': 'Cerrar', onclick: () => this.toggleBuild(false) }, '×')),
       h('div.cats', { role: 'tablist' }, CATEGORIES.map((c, i) => h('button', { type: 'button', role: 'tab', 'aria-label': c.name, 'aria-selected': c.id === this.cat ? 'true' : 'false', class: c.id === this.cat ? 'on' : '', ...this.tip(() => `<b>${c.name}</b> (${i + 1})`), onclick: () => { this.cat = c.id; this.hideTip(); this.refresh(); } }, this.icon(c.icon, 32)))),
       h('div.cards', { 'data-scroll': this.cat }, this.list(this.cat).map(b => s.unl.buildings.has(b.id)
-        ? h('button', { type: 'button', 'data-build': b.id, class: () => 'card' + (canPay(s, b.cost) ? '' : ' poor'), ...this.tip(() => `<b>${b.name}</b><br>${b.desc}<br>${this.costText(b)}`), onclick: () => this.choose(b) }, this.icon(b.id, 40), h('span', null, b.name), this.cost(b.cost))
-        : h('button', { type: 'button', 'data-build': b.id, class: 'card locked', ...this.tip(() => `<b>${b.name}</b><br>Bloqueado. Se desbloquea en el Nexo con «${by(b).name}».`), onclick: () => this.showTech(by(b).id) }, this.icon(b.id, 40), h('span', null, b.name), h('small', null, this.icon('g_candado', 20), `Nivel ${by(b).level}`)))),
+        ? h('button', { type: 'button', 'data-build': b.id, class: () => 'card' + (canPay(s, b.cost) ? '' : ' poor'), ...this.tip(() => `<b>${b.name}</b><br>${b.desc}<br>${this.costText(b)}`), onclick: () => this.choose(b) }, this.icon(b.id, 40), h('span', null, b.name), h('em', null, b.desc), this.cost(b.cost))
+        : h('button', { type: 'button', 'data-build': b.id, class: 'card locked', ...this.tip(() => `<b>${b.name}</b><br>Bloqueado. Se desbloquea en el Nexo con «${by(b).name}».`), onclick: () => this.showTech(by(b).id) }, this.icon(b.id, 40), h('span', null, b.name), h('em', null, b.desc), h('small', null, this.icon('g_candado', 20), h('span', null, `Nivel ${by(b).level}`), h('span.by', null, by(b).name))))),
     ];
   }
+  /** Emblema de cada ventana: el mismo icono que la abre. */
+  badge(id: string) { return h('i.badge', { style: `background-image:url(${this.icons['hud_' + id]})` }); }
   private costText(b: BuildingDef) { return `${b.cost.cr} cr` + entries(b.cost.items).map(([k, q]) => ` · ${q} ${ITEM[k].name.toLowerCase()} (tienes ${num(available(this.app.s, k))})`).join(''); }
   /** Barra fina de colocación: lo único que queda en pantalla mientras se construye, aparte de los iconos. */
   private placing() {
     const a = this.app, t = a.tool, touch = a.pointer.touch, cancel = this.glyph('g_cancelar', 'Cancelar', 'Esc', () => a.stop());
     if (t.kind === 'demolish') return [h('b', null, 'Derribar'), h('span.why', null, 'Pulsa o arrastra un área'), cancel];
     if (t.kind !== 'build') return null;
-    const d = t.def, line = d.kind === 'belt' || d.kind === 'tunnel';
-    const hint = d.kind === 'belt' ? 'Arrastra para trazar' : d.kind === 'tunnel' ? 'Arrastra de la entrada a la salida' : touch ? 'Arrástralo y tócalo para colocar' : d.kind === 'extractor' ? 'Busca más casillas iluminadas' : 'Haz clic para colocar';
+    const d = t.def, io = new Set(flowsOf(d, 0, 0, 0).map(f => f.io)); if (d.kind === 'tunnel') io.add('out');
+    const hint = () => a.pinned ? 'Confirma o vuelve a trazar' : d.kind === 'belt' ? 'Arrastra para trazar' : d.kind === 'tunnel' ? 'Arrastra de la entrada a la salida' : touch ? 'Muévelo y tócalo para colocar' : d.kind === 'extractor' ? 'Busca más casillas iluminadas' : 'Haz clic para colocar';
     return [h('b', null, d.name), this.cost(d.cost, () => a.preview()?.n ?? 1),
-      h('span', { class: () => 'why' + (a.preview()?.ok === false ? ' bad' : '') }, () => a.preview()?.why || hint),
+      h('span', { class: () => 'why' + (a.preview()?.ok === false ? ' bad' : '') }, () => a.preview()?.why || hint()),
+      h('span.io-key', null, io.has('in') && h('span', null, h('i.in'), 'Entra'), io.has('out') && h('span', null, h('i.out'), 'Sale')),
       h('span.tools', null,
         d.kind !== 'tunnel' && d.kind !== 'nexus' && this.glyph('g_girar', 'Girar', 'R', () => { a.rot = (a.rot + 1) & 3; }),
         d.kind === 'belt' && this.glyph('g_esquina', 'Cambiar esquina', 'F', () => { a.vertFirst = !a.vertFirst; }),
-        touch && !line && this.glyph('g_colocar', 'Colocar', '', () => { if (a.hover) a.press(a.hover); }),
-        cancel)];
+        h('button', { type: 'button', class: () => 'mini' + (a.repeat ? ' on' : ''), 'aria-label': 'Colocar varios', title: 'Colocar varios seguidos (Mayús)', onclick: () => { a.repeat = !a.repeat; this.refresh(); } }, this.icon('g_repetir', 20)),
+        cancel, touch && this.glyph('g_colocar', 'Colocar', '', () => a.confirm()))];
   }
   private glyph(ic: string, name: string, key: string, fn: () => void) { return h('button.mini', { type: 'button', 'aria-label': name, title: key ? `${name} (${key})` : name, onclick: () => { fn(); this.refresh(); } }, this.icon(ic, 20), key && h('kbd', null, key)); }
 
@@ -265,7 +274,7 @@ export class UI {
   }
   private modalBody() {
     const m = this.modal!, c = { nexus: () => nexusWindow(this), stats: () => statsWindow(this), help: () => this.help(), menu: () => this.menu(), offline: () => this.offline(), win: () => this.win() }[m]();
-    return [!LIGHT.includes(m) && h('div.veil', { onclick: () => this.open(null) }), h('section.window.' + m, { role: 'dialog', 'aria-label': TITLE[m] }, h('header', null, h('h2', null, TITLE[m]), h('button.close', { type: 'button', 'aria-label': 'Cerrar', onclick: () => this.open(null) }, '×')), c)];
+    return [!LIGHT.includes(m) && h('div.veil', { onclick: () => this.open(null) }), h('section.window.' + m, { role: 'dialog', 'aria-label': TITLE[m] }, h('header', null, BADGE[m] && this.badge(BADGE[m]!), h('h2', null, TITLE[m]), m === 'nexus' && nexusSum(this), h('button.close', { type: 'button', 'aria-label': 'Cerrar', onclick: () => this.open(null) }, '×')), c)];
   }
   private help() {
     const k = (a: string, b: string) => h('li', null, h('kbd', null, a), b);
@@ -273,12 +282,12 @@ export class UI {
       h('div', null, h('h3', null, 'Primeros pasos'), h('ol', null,
         h('li', null, 'Mantén pulsado sobre árboles y rocas para recoger madera y piedra a mano.'), h('li', null, 'Abre Construcción, abajo a la derecha, y coloca un extractor de madera junto al bosque.'), h('li', null, 'Elige la cinta y arrastra desde el extractor hasta un lado del Nexo. Lo que llega te paga créditos y se queda en tu inventario.'),
         h('li', null, 'Cuando el icono del Nexo brille, hay una investigación lista: ábrelo y pulsa Investigar.'), h('li', null, 'Las máquinas se seleccionan con un clic: ahí eliges receta, mejoras y puedes mover material a mano.'))),
-      h('div', null, h('h3', null, 'Consejos'), h('ul', null, h('li', null, 'La previsualización es verde si se puede construir y roja si no. Abajo pone el motivo.'), h('li', null, 'Flechas verdes, entradas; flechas doradas, salidas. Una máquina solo acepta los ingredientes de su receta: si mezclas en una cinta algo que no usa, la cinta se atasca.'), h('li', null, 'Las máquinas grandes tienen cinco entradas: úsalas para no mezclar.'), h('li', null, 'Los túneles cruzan cintas, ríos y montañas.'), h('li', null, 'Las ruinas esconden créditos y cristales. Pulsa sobre ellas.'), h('li', null, 'La fábrica sigue trabajando hasta 24 horas con el juego cerrado.'))),
+      h('div', null, h('h3', null, 'Consejos'), h('ul', null, h('li', null, 'La previsualización es verde si se puede construir y roja si no. Abajo pone el motivo. Con el dedo: arrastra el edificio para moverlo, el mundo para desplazarte, y pulsa Colocar.'), h('li', null, 'Flecha verde, entra material; flecha amarilla, sale. El borde blanco indica que ya conecta. Una máquina solo acepta los ingredientes de su receta: si mezclas en una cinta algo que no usa, la cinta se atasca.'), h('li', null, 'Las máquinas grandes tienen cinco entradas: úsalas para no mezclar.'), h('li', null, 'Los túneles cruzan cintas, ríos y montañas.'), h('li', null, 'Las ruinas esconden créditos y cristales. Pulsa sobre ellas.'), h('li', null, 'La fábrica sigue trabajando hasta 24 horas con el juego cerrado.'))),
       h('div', null, h('h3', null, 'Controles'), h('ul.keys', null, k('Arrastrar', 'Mover la cámara (también WASD)'), k('Rueda', 'Zoom'), k('R', 'Girar'), k('F', 'Cambiar la esquina de la cinta'), k('Q', 'Copiar el edificio bajo el cursor'), k('X', 'Derribar'), k('B', 'Construcción'), k('1 a 6', 'Abrir una categoría; después, elegir edificio'), k('Esc', 'Cancelar o cerrar (también clic derecho)'), k('Mayús', 'Al colocar, seguir con el mismo edificio'), k('V', 'Mostrar u ocultar productos'), k('Espacio', 'Pausa'), k('C', 'Volver al primer Nexo'), k('N', 'Nexo'), k('E P I', 'Economía, producción, inventario'))));
   }
   private menu() {
     const a = this.app;
-    return h('div.scroll', null, h('p', null, () => `${a.slotName} · semilla ${a.s.seed} · guardado automático cada 20 segundos`), volatile && h('p.warn', null, 'Este navegador no permite guardar datos. Copia la partida antes de cerrar.'),
+    return h('div.scroll', null, h('p', null, () => `${a.slotName} · semilla ${a.s.seed} · guardado automático cada 20 segundos`), h('p.dim', { id: 'version' }, `Versión ${__VERSION__}`), volatile && h('p.warn', null, 'Este navegador no permite guardar datos. Copia la partida antes de cerrar.'),
       h('div.stack', null, this.btn('Seguir jugando', () => this.open(null), { cls: 'primary' }), this.btn('Guardar ahora', () => { void a.save().then(ok => ok && this.toast('Partida guardada')); }), this.btn(() => (a.paused ? 'Reanudar' : 'Pausar'), () => { a.paused = !a.paused; }), this.btn('Cómo se juega', () => this.open('help')), this.btn(() => (audio.on ? 'Silenciar sonido' : 'Activar sonido'), toggleSound), this.btn('Exportar partida', () => { this.io = 'export'; }),
         this.btn('Salir al inicio', () => { void a.save().then(() => { a.playing = false; a.sel = null; a.tool = { kind: 'none' }; this.wonShown = false; this.open(null); void this.loadSaves(); }); })),
       this.io === 'export' && this.exporter());
