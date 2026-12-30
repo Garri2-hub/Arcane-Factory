@@ -2,7 +2,15 @@ import type { Stock } from './items';
 import type { UpgradeId } from './upgrades';
 
 export type Kind = 'extractor' | 'machine' | 'store' | 'nexus' | 'trader' | 'belt' | 'router' | 'tunnel';
-export type Category = 'transporte' | 'extraccion' | 'produccion' | 'arcano' | 'especial';
+export type Category = 'extraccion' | 'procesamiento' | 'manufactura' | 'transporte' | 'almacenamiento' | 'infraestructura';
+export const CATEGORIES: { id: Category; name: string; icon: string }[] = [
+  { id: 'extraccion', name: 'Extracción', icon: 'extractor_mineral' },
+  { id: 'procesamiento', name: 'Procesamiento', icon: 'fundicion' },
+  { id: 'manufactura', name: 'Manufactura', icon: 'taller_mecanico' },
+  { id: 'transporte', name: 'Transporte', icon: 'cinta2' },
+  { id: 'almacenamiento', name: 'Almacenamiento', icon: 'almacen' },
+  { id: 'infraestructura', name: 'Infraestructura', icon: 'nexo' },
+];
 
 /** Puerto físico: casilla interior (x,y) y dirección `d` hacia fuera. 0=E 1=S 2=O 3=N, con el edificio mirando al este. */
 export interface PortDef { x: number; y: number; d: number; io: 'in' | 'out' }
@@ -49,25 +57,25 @@ export const BUILDINGS: BuildingDef[] = [
   { id: 'cantera', name: 'Cantera', desc: 'Extrae piedra de rocas y montañas, o arena de las playas.', level: 1, kind: 'extractor', cat: 'extraccion', size: 2, ports: OUT2, recipes: ['x_piedra', 'x_arena'], cap: 20, upgrades: EXT, cost: { cr: 50, items: { madera: 15 } } },
   { id: 'extractor_mineral', name: 'Extractor mineral', desc: 'Configurable: hierro, cobre, carbón o cristal arcano, según el yacimiento.', level: 1, kind: 'extractor', cat: 'extraccion', size: 2, ports: OUT2, recipes: ['x_hierro', 'x_cobre', 'x_carbon', 'x_arcano'], cap: 20, upgrades: EXT, cost: { cr: 80, items: { madera: 20, piedra: 15 } } },
   // ── Producción ──
-  { id: 'aserradero', name: 'Aserradero', desc: 'Convierte madera en tablones.', level: 2, kind: 'machine', cat: 'produccion', size: 2, ports: M2, recipes: ['tablon'], cap: 20, upgrades: FAB, cost: { cr: 100, items: { madera: 30, piedra: 20 } } },
-  { id: 'canteria', name: 'Taller de cantería', desc: 'Talla piedra en bloques regulares.', level: 2, kind: 'machine', cat: 'produccion', size: 2, ports: M2, recipes: ['bloque'], cap: 20, upgrades: FAB, cost: { cr: 100, items: { madera: 30, piedra: 25 } } },
-  { id: 'fundicion', name: 'Fundición', desc: 'Funde minerales, vidrio y ladrillos.', level: 2, kind: 'machine', cat: 'produccion', size: 2, ports: M2, recipes: ['hierro', 'hierro_veg', 'cobre', 'cobre_veg', 'vidrio', 'ladrillo'], cap: 20, upgrades: FAB, cost: { cr: 150, items: { piedra: 50, madera: 20 } } },
-  { id: 'carbonera', name: 'Carbonera', desc: 'Cuece madera hasta volverla carbón vegetal.', level: 2, kind: 'machine', cat: 'produccion', size: 2, ports: M2, recipes: ['carbon_vegetal'], cap: 20, upgrades: FAB, cost: { cr: 120, items: { bloque: 20, madera: 20 } } },
-  { id: 'herreria', name: 'Herrería', desc: 'Forja placas, clavos, herramientas y escudos.', level: 3, kind: 'machine', cat: 'produccion', size: 2, ports: M2, recipes: ['placa', 'clavo', 'herramienta', 'escudo'], cap: 24, upgrades: FAB, cost: { cr: 250, items: { tablon: 30, bloque: 20, lingote_hierro: 15 } } },
-  { id: 'taller_mecanico', name: 'Taller mecánico', desc: 'Engranajes, ejes y núcleos mecánicos.', level: 3, kind: 'machine', cat: 'produccion', size: 3, ports: M3, recipes: ['engranaje', 'eje', 'nucleo_mecanico'], cap: 24, upgrades: FAB, cost: { cr: 400, items: { tablon: 30, bloque: 20, lingote_hierro: 20, placa: 10 } } },
-  { id: 'fabrica_componentes', name: 'Fábrica de componentes', desc: 'Bobina cobre y monta componentes mecánicos.', level: 3, kind: 'machine', cat: 'produccion', size: 3, ports: M3, recipes: ['bobina', 'componente', 'componente_ens'], cap: 24, upgrades: FAB, cost: { cr: 500, items: { ladrillo: 20, placa: 20, engranaje: 10 } } },
-  { id: 'taller_estructural', name: 'Taller estructural', desc: 'Vigas reforzadas para grandes obras.', level: 3, kind: 'machine', cat: 'produccion', size: 3, ports: M3, recipes: ['viga', 'viga_clavada'], cap: 24, upgrades: FAB, cost: { cr: 400, items: { bloque: 30, ladrillo: 20, clavo: 30 } } },
+  { id: 'aserradero', name: 'Aserradero', desc: 'Convierte madera en tablones.', level: 2, kind: 'machine', cat: 'procesamiento', size: 2, ports: M2, recipes: ['tablon'], cap: 20, upgrades: FAB, cost: { cr: 100, items: { madera: 30, piedra: 20 } } },
+  { id: 'canteria', name: 'Taller de cantería', desc: 'Talla piedra en bloques regulares.', level: 2, kind: 'machine', cat: 'procesamiento', size: 2, ports: M2, recipes: ['bloque'], cap: 20, upgrades: FAB, cost: { cr: 100, items: { madera: 30, piedra: 25 } } },
+  { id: 'fundicion', name: 'Fundición', desc: 'Funde minerales, vidrio y ladrillos.', level: 2, kind: 'machine', cat: 'procesamiento', size: 2, ports: M2, recipes: ['hierro', 'hierro_veg', 'cobre', 'cobre_veg', 'vidrio', 'ladrillo'], cap: 20, upgrades: FAB, cost: { cr: 150, items: { piedra: 50, madera: 20 } } },
+  { id: 'carbonera', name: 'Carbonera', desc: 'Cuece madera hasta volverla carbón vegetal.', level: 2, kind: 'machine', cat: 'procesamiento', size: 2, ports: M2, recipes: ['carbon_vegetal'], cap: 20, upgrades: FAB, cost: { cr: 120, items: { bloque: 20, madera: 20 } } },
+  { id: 'herreria', name: 'Herrería', desc: 'Forja placas, clavos, herramientas y escudos.', level: 3, kind: 'machine', cat: 'manufactura', size: 2, ports: M2, recipes: ['placa', 'clavo', 'herramienta', 'escudo'], cap: 24, upgrades: FAB, cost: { cr: 250, items: { tablon: 30, bloque: 20, lingote_hierro: 15 } } },
+  { id: 'taller_mecanico', name: 'Taller mecánico', desc: 'Engranajes, ejes y núcleos mecánicos.', level: 3, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['engranaje', 'eje', 'nucleo_mecanico'], cap: 24, upgrades: FAB, cost: { cr: 400, items: { tablon: 30, bloque: 20, lingote_hierro: 20, placa: 10 } } },
+  { id: 'fabrica_componentes', name: 'Fábrica de componentes', desc: 'Bobina cobre y monta componentes mecánicos.', level: 3, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['bobina', 'componente', 'componente_ens'], cap: 24, upgrades: FAB, cost: { cr: 500, items: { ladrillo: 20, placa: 20, engranaje: 10 } } },
+  { id: 'taller_estructural', name: 'Taller estructural', desc: 'Vigas reforzadas para grandes obras.', level: 3, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['viga', 'viga_clavada'], cap: 24, upgrades: FAB, cost: { cr: 400, items: { bloque: 30, ladrillo: 20, clavo: 30 } } },
   // ── Arcano ──
-  { id: 'forja_runica', name: 'Forja rúnica', desc: 'Funde cristal en el metal y graba runas en los componentes.', level: 4, kind: 'machine', cat: 'arcano', size: 3, ports: M3, recipes: ['hierro_runico', 'componente_grabado'], cap: 24, upgrades: FAB, cost: { cr: 1000, items: { viga: 20, ladrillo: 30, placa: 20 } } },
-  { id: 'taller_encantado', name: 'Taller de mecanismos encantados', desc: 'Da vida a los componentes grabados.', level: 4, kind: 'machine', cat: 'arcano', size: 3, ports: M3, recipes: ['mecanismo_encantado'], cap: 24, upgrades: FAB, cost: { cr: 1400, items: { viga: 15, hierro_runico: 20, componente: 10 } } },
-  { id: 'refinadora', name: 'Refinadora de cristales', desc: 'Pule cristales arcanos con arena.', level: 5, kind: 'machine', cat: 'arcano', size: 3, ports: M3, recipes: ['cristal_refinado'], cap: 24, upgrades: FAB, cost: { cr: 2000, items: { viga: 20, hierro_runico: 30, vidrio: 20 } } },
-  { id: 'destileria', name: 'Destilería arcana', desc: 'Destila esencia mágica del cristal.', level: 5, kind: 'machine', cat: 'arcano', size: 3, ports: M3, recipes: ['esencia'], cap: 24, upgrades: FAB, cost: { cr: 2200, items: { vidrio: 40, hierro_runico: 20, bobina: 20 } } },
-  { id: 'laboratorio', name: 'Laboratorio alquímico', desc: 'Compuestos alquímicos y núcleos arcanos.', level: 5, kind: 'machine', cat: 'arcano', size: 3, ports: M3, recipes: ['compuesto', 'nucleo_arcano'], cap: 24, upgrades: FAB, cost: { cr: 3200, items: { mecanismo_encantado: 8, vidrio: 40, hierro_runico: 30, cristal_refinado: 10 } } },
+  { id: 'forja_runica', name: 'Forja rúnica', desc: 'Funde cristal en el metal y graba runas en los componentes.', level: 4, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['hierro_runico', 'componente_grabado'], cap: 24, upgrades: FAB, cost: { cr: 1000, items: { viga: 20, ladrillo: 30, placa: 20 } } },
+  { id: 'taller_encantado', name: 'Taller de mecanismos encantados', desc: 'Da vida a los componentes grabados.', level: 4, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['mecanismo_encantado'], cap: 24, upgrades: FAB, cost: { cr: 1400, items: { viga: 15, hierro_runico: 20, componente: 10 } } },
+  { id: 'refinadora', name: 'Refinadora de cristales', desc: 'Pule cristales arcanos con arena.', level: 5, kind: 'machine', cat: 'procesamiento', size: 3, ports: M3, recipes: ['cristal_refinado'], cap: 24, upgrades: FAB, cost: { cr: 2000, items: { viga: 20, hierro_runico: 30, vidrio: 20 } } },
+  { id: 'destileria', name: 'Destilería arcana', desc: 'Destila esencia mágica del cristal.', level: 5, kind: 'machine', cat: 'procesamiento', size: 3, ports: M3, recipes: ['esencia'], cap: 24, upgrades: FAB, cost: { cr: 2200, items: { vidrio: 40, hierro_runico: 20, bobina: 20 } } },
+  { id: 'laboratorio', name: 'Laboratorio alquímico', desc: 'Compuestos alquímicos y núcleos arcanos.', level: 5, kind: 'machine', cat: 'manufactura', size: 3, ports: M3, recipes: ['compuesto', 'nucleo_arcano'], cap: 24, upgrades: FAB, cost: { cr: 3200, items: { mecanismo_encantado: 8, vidrio: 40, hierro_runico: 30, cristal_refinado: 10 } } },
   // ── Especial ──
-  { id: 'almacen', name: 'Almacén básico', desc: 'Guarda 400 unidades mezcladas y las sirve por dos salidas.', level: 1, kind: 'store', cat: 'especial', size: 2, ports: S2, cap: 400, upgrades: ['capacidad'], cost: { cr: 60, items: { madera: 20, piedra: 10 } } },
-  { id: 'almacen2', name: 'Almacén reforzado', desc: 'Guarda 2.400 unidades y tiene tres salidas.', level: 4, kind: 'store', cat: 'especial', size: 3, ports: S3, cap: 2400, upgrades: ['capacidad'], cost: { cr: 800, items: { viga: 20, ladrillo: 40 } } },
-  { id: 'comercio', name: 'Puesto comercial', desc: 'Vende al instante todo lo que llega por cinta. Lo vendido no cuenta para el Nexo.', level: 1, kind: 'trader', cat: 'especial', size: 2, ports: T2, cost: { cr: 60, items: { madera: 20 } } },
-  { id: 'nexo', name: 'Nexo', desc: 'Corazón de la progresión: cuatro entradas y un historial compartido por todos los Nexos.', level: 4, kind: 'nexus', cat: 'especial', size: 3, ports: NX, cost: { cr: 5000, items: { bloque: 200, cristal_arcano: 60, hierro_runico: 40 } } },
+  { id: 'almacen', name: 'Almacén básico', desc: 'Guarda 400 unidades mezcladas y las sirve por dos salidas.', level: 1, kind: 'store', cat: 'almacenamiento', size: 2, ports: S2, cap: 400, upgrades: ['capacidad'], cost: { cr: 60, items: { madera: 20, piedra: 10 } } },
+  { id: 'almacen2', name: 'Almacén reforzado', desc: 'Guarda 2.400 unidades y tiene tres salidas.', level: 4, kind: 'store', cat: 'almacenamiento', size: 3, ports: S3, cap: 2400, upgrades: ['capacidad'], cost: { cr: 800, items: { viga: 20, ladrillo: 40 } } },
+  { id: 'comercio', name: 'Puesto comercial', desc: 'Compra por cinta producción nueva, lejos de un Nexo. Paga lo mismo, pero se queda el material y no cuenta como contribución.', level: 1, kind: 'trader', cat: 'infraestructura', size: 2, ports: T2, cost: { cr: 60, items: { madera: 20 } } },
+  { id: 'nexo', name: 'Nexo', desc: 'Corazón de la progresión: cada contribución paga créditos y suma al historial común.', level: 4, kind: 'nexus', cat: 'infraestructura', size: 3, ports: NX, cost: { cr: 5000, items: { bloque: 200, cristal_arcano: 60, hierro_runico: 40 } } },
 ];
 
 export const BUILDING: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map(b => [b.id, b]));

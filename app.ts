@@ -2,17 +2,16 @@ import { BUILDING, type BuildingDef } from './buildings';
 import { newGame, step } from './game';
 import { TPS, type Ent, type State } from './types';
 import { Camera, TILE } from './camera';
-import { checkPlace, checkTunnel, demolish, entAt, place, placeTunnel, planPath, type PathCell } from './construction';
-import { canPay } from './economy';
+import { checkLine, checkPlace, checkTunnel, demolish, entAt, place, placeLine, placeTunnel, planPath, type PathCell } from './construction';
 import { simulateOffline, type OfflineReport } from './offline';
 import { techLevel } from './progression';
-import { serialize, deserialize, type SaveData } from './save';
+import { serialize, deserialize, migrate, SAVE_VERSION, type SaveData } from './save';
 import { putSave, getSave } from './storage';
 import { sfx } from './sound';
 
 export type Tool = { kind: 'none' } | { kind: 'demolish' } | { kind: 'build'; def: BuildingDef; recipe?: string | null };
 export interface Cell { x: number; y: number }
-const AUTOSAVE_MS = 20000, GAP_S = 8;
+const AUTOSAVE_MS = 20000, GAP_S = 8, COPY = '-v1';
 
 /** Une simulación, cámara y herramientas. La escena la dibuja y la interfaz la maneja. */
 export class App {
@@ -22,10 +21,13 @@ export class App {
   playing = false; paused = false;
   slot = ''; slotName = '';
   tool: Tool = { kind: 'none' }; rot = 0; vertFirst = false; showIcons = true;
+  /** Última posición del puntero en pantalla: ahí aparece la previsualización al elegir un edificio. */
+  pointer = { x: 0, y: 0, touch: false };
   hover: Cell | null = null; drag: Cell | null = null; sel: Ent | null = null;
   alpha = 0; time = 0; private acc = 0; private last = 0; private lastSave = 0;
   saveError = '';
   onToast: (t: string, kind?: 'ok' | 'bad' | 'arcane') => void = () => {};
+  onPlaced: () => void = () => {};
   onOffline: (r: OfflineReport) => void = () => {};
 
   /** Avanza la simulación con reloj real: independiente de los FPS y de la cámara. */
@@ -59,12 +61,20 @@ export class App {
   }
   create(seed: number, name: string) { this.start(newGame(seed), 'p' + Date.now().toString(36), name || 'Fábrica ' + seed); void this.save(); }
   resume(d: SaveData, id: string, name: string) {
-    const s = deserialize(d);
+    const { paid } = migrate(d), s = deserialize(d);
     this.start(s, id, name);
+    if (d.v !== SAVE_VERSION) this.onToast(`Partida actualizada: tu mochila y la reserva forman ahora un solo inventario${paid >= 1 ? `, y el Nexo te ha pagado ${Math.floor(paid).toLocaleString('es')} créditos por lo que aún no habías vendido` : ''}.`, 'arcane');
     const sec = (Date.now() - d.savedAt) / 1000;
     if (sec > 2) this.catchUp(sec);
   }
-  async load(id: string) { const r = await getSave(id); if (r) this.resume(r.data, r.id, r.name); }
+  async load(id: string) {
+    const r = await getSave(id);
+    if (!r) return;
+    // Antes de convertir una partida antigua se guarda una copia intacta. Abrir la copia crea otra partida, no la pisa.
+    const old = r.data.v !== SAVE_VERSION, copy = id.endsWith(COPY);
+    if (old && !copy) await putSave({ ...r, id: id + COPY, name: r.name + ' (copia anterior)' }).catch(() => {});
+    this.resume(r.data, old && copy ? 'p' + Date.now().toString(36) : r.id, r.name);
+  }
   async save(): Promise<boolean> {
     if (!this.playing) return false;
     this.lastSave = Date.now();
@@ -74,8 +84,24 @@ export class App {
   }
 
   // ── Herramientas ──
-  pick(def: BuildingDef, recipe?: string | null) { this.tool = { kind: 'build', def, recipe }; this.sel = null; this.drag = null; }
-  cancel() { if (this.drag) this.drag = null; else if (this.tool.kind !== 'none') this.tool = { kind: 'none' }; else this.sel = null; }
+  pick(def: BuildingDef, recipe?: string | null) {
+    this.tool = { kind: 'build', def, recipe }; this.sel = null; this.drag = null;
+    const p = this.pointer, [x, y] = p.touch || (!p.x && !p.y) ? [this.cam.w / 2, this.cam.h / 2] : [p.x, p.y];
+    this.hover = this.cellAt(x, y);
+  }
+  cellAt(x: number, y: number): Cell { const [a, b] = this.cam.toWorld(x, y); return { x: Math.floor(a / TILE), y: Math.floor(b / TILE) }; }
+  /** Sale del modo construcción o derribo sin construir nada. */
+  stop() { this.drag = null; this.tool = { kind: 'none' }; }
+  /** ¿Se puede construir justo lo que muestra la previsualización? Es la misma regla que se aplica al colocar. */
+  preview(): { ok: boolean; why: string; n: number } | null {
+    const t = this.tool, h = this.hover;
+    if (t.kind !== 'build' || !h) return null;
+    if (this.isLine(t.def)) { const k = checkLine(this.s, t.def, this.path()); return { ok: k.ok, why: k.why, n: Math.max(1, k.build) }; }
+    let k;
+    if (t.def.kind === 'tunnel') { const e = this.tunnelEnd(t.def); k = this.drag && e ? checkTunnel(this.s, t.def, this.drag.x, this.drag.y, e.x, e.y) : checkPlace(this.s, t.def, h.x, h.y, this.rot); }
+    else { const o = this.origin(t.def, h); k = checkPlace(this.s, t.def, o.x, o.y, this.rot); }
+    return { ok: k.ok, why: k.ok ? '' : k.why, n: 1 };
+  }
   isLine(def: BuildingDef) { return def.kind === 'belt'; }
   /** Esquina superior izquierda para centrar el edificio en el cursor. */
   origin(def: BuildingDef, c: Cell): Cell { const o = (def.size - 1) >> 1; return { x: c.x - o, y: c.y - o }; }
@@ -91,14 +117,14 @@ export class App {
     const n = Math.min(def.range!, Math.abs(h ? dx : dy)), sg = Math.sign(h ? dx : dy);
     return { x: this.drag.x + (h ? n * sg : 0), y: this.drag.y + (h ? 0 : n * sg) };
   }
-  /** Pulsar con herramienta de construcción o derribo. */
-  press(c: Cell) {
+  /** Pulsar con herramienta de construcción o derribo. Al colocar bien se sale del modo, salvo con `keep` (Mayús). */
+  press(c: Cell, keep = false) {
     this.hover = c;
     const t = this.tool;
     if (t.kind === 'demolish' || (t.kind === 'build' && (this.isLine(t.def) || t.def.kind === 'tunnel'))) this.drag = c;
-    else if (t.kind === 'build') this.tryPlace(t.def, c, t.recipe);
+    else if (t.kind === 'build') this.tryPlace(t.def, c, t.recipe, keep);
   }
-  release() {
+  release(keep = false) {
     const t = this.tool, d = this.drag, h = this.hover;
     if (!d || !h) return;
     if (t.kind === 'demolish') {
@@ -110,19 +136,18 @@ export class App {
       if (nexo) this.onToast('Debe quedar al menos un Nexo', 'bad');
     } else if (t.kind === 'build' && t.def.kind === 'tunnel') {
       const e = this.tunnelEnd(t.def)!, k = checkTunnel(this.s, t.def, d.x, d.y, e.x, e.y);
-      if (k.ok) { placeTunnel(this.s, t.def.id, d.x, d.y, e.x, e.y); sfx('place'); } else this.fail(k.why);
+      if (k.ok) { placeTunnel(this.s, t.def.id, d.x, d.y, e.x, e.y); this.placed(keep); } else this.fail(k.why);
     } else if (t.kind === 'build') {
-      let n = 0, why = '';
-      for (const c of this.path()) { const k = checkPlace(this.s, t.def, c.x, c.y, c.rot); if (k.ok) { place(this.s, t.def.id, c.x, c.y, c.rot); n++; this.rot = c.rot; } else if (k.why !== 'Ya está construido') why = k.why; }
-      if (n) sfx('place'); if (why) this.fail(why);
+      const p = this.path(), k = checkLine(this.s, t.def, p);
+      if (k.ok) { placeLine(this.s, t.def, p); this.rot = p[p.length - 1].rot; this.placed(keep); } else this.fail(k.why);
     }
     this.drag = null;
   }
-  private tryPlace(def: BuildingDef, c: Cell, recipe?: string | null) {
+  private placed(keep: boolean) { sfx('place'); this.onPlaced(); if (!keep) this.stop(); }
+  private tryPlace(def: BuildingDef, c: Cell, recipe: string | null | undefined, keep: boolean) {
     const o = this.origin(def, c), k = checkPlace(this.s, def, o.x, o.y, this.rot);
     if (!k.ok) { this.fail(k.why); return; }
-    place(this.s, def.id, o.x, o.y, this.rot, recipe); sfx('place');
-    if (!canPay(this.s, def.cost)) this.tool = { kind: 'none' };
+    place(this.s, def.id, o.x, o.y, this.rot, recipe); this.placed(keep);
   }
   private fail(why: string) { sfx('bad'); this.onToast(why, 'bad'); }
   pipette() {

@@ -1,6 +1,7 @@
 import { FINAL_TECH, LEVELS, PREV_LEVEL_TECHS, START_UNLOCKS, TECH, TECHS, type TechDef } from './techs';
 import type { UpgradeId } from './upgrades';
 import { entries, type State } from './types';
+import { spend } from './economy';
 
 export function recomputeUnlocks(s: State) {
   const u: State['unl'] = { buildings: new Set(START_UNLOCKS.buildings), recipes: new Set(START_UNLOCKS.recipes), upgrades: {}, bonus: { extraccion: 0, produccion: 0, venta: 0 } };
@@ -34,7 +35,7 @@ export function techProgress(s: State, t: TechDef): number {
 export function research(s: State, id: string): boolean {
   const t = TECH[id];
   if (!t || techStatus(s, t) !== 'ready') return false;
-  s.credits -= t.cr;
+  spend(s, t.cr, 'investigacion');
   s.techs.add(id);
   recomputeUnlocks(s);
   if (id === FINAL_TECH) s.won = true;

@@ -1,6 +1,6 @@
 import type { ItemId } from './items';
 import { cellKey, DX, DY, opp, rotCell } from './grid';
-import { SPACING, type BeltItem, type Ent, type Link, type State } from './types';
+import { SPACING, take, type BeltItem, type Ent, type Link, type State } from './types';
 import { receive } from './machines';
 
 export const isConveyor = (e: Ent) => e.def.kind === 'belt' || e.def.kind === 'router' || e.def.kind === 'tunnel';
@@ -50,17 +50,17 @@ export function rebuildTopology(s: State) {
 }
 
 /** Mete un objeto en una cinta conservando orden y separación. Alterna entre entradas en las uniones. */
-export function insertItem(s: State, t: Ent, k: ItemId, d: number, over: number, moved: number): boolean {
+export function insertItem(s: State, t: Ent, k: ItemId, d: number, over: number, moved: number, old = false): boolean {
   const tail = t.items[t.items.length - 1], max = tail ? tail.p - SPACING : t.len;
   if (max < 0) { t.wait[d] = s.tick; return false; }
   for (let e = 0; e < 4; e++) if (e !== d && t.wait[e] >= s.tick - 1 && t.served[e] < t.served[d]) { t.wait[d] = s.tick; return false; }
   t.wait[d] = -9; t.served[d] = ++t.seq;
-  t.items.push({ k, p: Math.min(over, max), m: moved, f: d });
+  t.items.push({ k, p: Math.min(over, max), m: moved, f: d, ...(old && { s: true }) });
   return true;
 }
 /** Entrega un objeto al destino de un enlace, sea cinta o edificio. */
-export function push(s: State, l: Link, k: ItemId, over = 0, moved = 0): boolean {
-  return isConveyor(l.t) ? insertItem(s, l.t, k, l.d, over, moved) : receive(s, l.t, k);
+export function push(s: State, l: Link, k: ItemId, over = 0, moved = 0, old = false): boolean {
+  return isConveyor(l.t) ? insertItem(s, l.t, k, l.d, over, moved, old) : receive(s, l.t, k, old);
 }
 
 /** Salidas permitidas para un material en un divisor/filtro/distribuidor (índices de ROUTER_DIRS). */
@@ -80,10 +80,10 @@ function pickOut(e: Ent, it: BeltItem): number | undefined {
   return undefined;
 }
 function exit(s: State, e: Ent, it: BeltItem, over: number, v: number): boolean {
-  if (e.def.kind !== 'router') { const l = e.links[0]; return !!l && push(s, l, it.k, over, v); }
+  if (e.def.kind !== 'router') { const l = e.links[0]; return !!l && push(s, l, it.k, over, v, it.s); }
   const a = allowedOuts(e, it.k);
-  if (it.o !== undefined && a.includes(it.o) && push(s, e.links[it.o]!, it.k, over, v)) return true;
-  for (const i of a) if (i !== it.o && push(s, e.links[i]!, it.k, over, v)) return true;
+  if (it.o !== undefined && a.includes(it.o) && push(s, e.links[it.o]!, it.k, over, v, it.s)) return true;
+  for (const i of a) if (i !== it.o && push(s, e.links[i]!, it.k, over, v, it.s)) return true;
   return false;
 }
 
@@ -119,7 +119,8 @@ export function pushOutputs(s: State, e: Ent) {
       const k = ks[(e.rr + i) % ks.length];
       if (e.def.kind === 'store' && e.cfg[0] && e.cfg[0] !== k) continue;
       const v = l.t.def.speed ?? 0;
-      if (push(s, l, k, v, v)) { if (e.out[k]! <= 1) delete e.out[k]; else e.out[k]!--; e.rr = (e.rr + i + 1) % 1024; break; }
+      const old = e.def.kind === 'store' && (e.old[k] ?? 0) > 0;
+      if (push(s, l, k, v, v, old)) { if (old) take(e.old, k, 1); if (e.out[k]! <= 1) delete e.out[k]; else e.out[k]!--; e.rr = (e.rr + i + 1) % 1024; break; }
     }
   }
 }

@@ -34,7 +34,7 @@ export interface TechDef {
   need: Stock;
   cr: number;
   unlock?: { buildings?: string[]; recipes?: string[]; upgrades?: Partial<Record<UpgradeId, number>> };
-  /** Bonificaciones globales de velocidad / precio. */
+  /** Bonificaciones globales de velocidad / recompensa. */
   bonus?: { extraccion?: number; produccion?: number; venta?: number };
 }
 
@@ -75,7 +75,7 @@ export const TECHS: TechDef[] = [
   T('ene5', 5, 'ene', 'Destilación arcana', 'Destilería y esencia mágica.', ['ene4'], 4500, { mecanismo_encantado: 50, vidrio: 250, carbon_vegetal: 200 }, { unlock: { buildings: ['destileria'], recipes: ['esencia'], upgrades: { consumo: 2 } } }),
   T('mec5', 5, 'mec', 'Alquimia aplicada', 'Laboratorio, compuestos y núcleos arcanos.', ['ene5', 'ext5'], 6000, { esencia: 100, cristal_refinado: 80, nucleo_mecanico: 25 }, { unlock: { buildings: ['laboratorio'], recipes: ['compuesto', 'nucleo_arcano'], upgrades: { procesamiento: 2 } } }),
   T('aut5', 5, 'aut', 'Rodillos rúnicos', 'Cintas avanzadas y procesamiento máximo.', ['aut4', 'mec5'], 8000, { compuesto_alquimico: 80, nucleo_mecanico: 40, eje: 300 }, { unlock: { buildings: ['cinta3'], upgrades: { procesamiento: 3 } }, bonus: { produccion: 0.1 } }),
-  T('con5', 5, 'con', 'Despertar del Nexo', 'Culmina el nivel 5: mejoras máximas y +15 % en ventas.', ['con4', 'mec5'], 15000, { nucleo_arcano: 30, compuesto_alquimico: 150, viga: 250 }, { unlock: { upgrades: { eficiencia: 3, consumo: 3 } }, bonus: { venta: 0.15 } }),
+  T('con5', 5, 'con', 'Despertar del Nexo', 'Culmina el nivel 5: mejoras máximas y +15 % en recompensas.', ['con4', 'mec5'], 15000, { nucleo_arcano: 30, compuesto_alquimico: 150, viga: 250 }, { unlock: { upgrades: { eficiencia: 3, consumo: 3 } }, bonus: { venta: 0.15 } }),
 ];
 export const TECH: Record<string, TechDef> = Object.fromEntries(TECHS.map(t => [t.id, t]));
 /** Tecnología que cierra el contenido de esta versión. */

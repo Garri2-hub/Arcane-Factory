@@ -5,7 +5,7 @@ import { hash2 } from './rng';
 import type { Ent } from './types';
 import { EXTRACTION } from './recipes';
 import { BASE_RADIUS, jobOf, radiusOf, tierOf } from './machines';
-import { checkPlace, checkTunnel, entAt } from './construction';
+import { checkLine, checkPlace, checkTunnel, clashes, entAt } from './construction';
 import { portsOf, ROUTER_DIRS } from './transport';
 import { CHUNK, Feat, Terrain } from './world';
 import { FRAMES, OVER, SMOKE } from './art-buildings';
@@ -15,16 +15,18 @@ import type { Atlas } from './atlas';
 import { TILE } from './camera';
 
 const PX = CHUNK * TILE;
+/** Tintes de la previsualización. Phaser lee el tinte de los bobs como BGR. */
+const TINT_OK = 0x9cff9c, TINT_BAD = 0x7070ff;
 type Frame = Phaser.Textures.Frame;
 
 /** Reutiliza bobs entre fotogramas: miles de sprites en una sola llamada de dibujo. */
 class Pool {
-  private n = 0; private list: { x: number; y: number; frame: Frame; visible: boolean; setVisible(v: boolean): unknown }[] = [];
+  private n = 0; private list: { x: number; y: number; frame: Frame; visible: boolean; tint: number; setVisible(v: boolean): unknown }[] = [];
   constructor(readonly b: Phaser.GameObjects.Blitter) {}
   begin() { this.n = 0; }
-  put(x: number, y: number, f: Frame) {
+  put(x: number, y: number, f: Frame, tint = 0xffffff) {
     const o = this.list[this.n];
-    if (o) { o.x = x; o.y = y; o.frame = f; if (!o.visible) o.setVisible(true); } else this.list.push(this.b.create(x, y, f) as never);
+    if (o) { o.x = x; o.y = y; o.frame = f; o.tint = tint; if (!o.visible) o.setVisible(true); } else { const b = this.b.create(x, y, f); b.tint = tint; this.list.push(b as never); }
     this.n++;
   }
   end() { for (let i = this.n; i < this.list.length && this.list[i].visible; i++) this.list[i].setVisible(false); }
@@ -178,7 +180,12 @@ export class GameScene extends Phaser.Scene {
     const a = this.app, g = this.under, o = this.over, F = this.f;
     g.clear(); o.clear();
     if (!a.playing) return;
-    const lw = 2 / a.cam.z, sq = (x: number, y: number, ok: boolean, n = 1) => o.fillStyle(ok ? 0x7be08a : 0xe0533f, 0.28).fillRect(x * TILE, y * TILE, n * TILE, n * TILE).lineStyle(lw, ok ? 0xc6ffce : 0xff8a70, 0.9).strokeRect(x * TILE, y * TILE, n * TILE, n * TILE);
+    const lw = 2 / a.cam.z;
+    // Verde: se puede construir. Rojo: no. Se tiñen el sprite y sus casillas.
+    const fill = (x: number, y: number, ok: boolean, k = 0.28) => o.fillStyle(ok ? 0x5fe07a : 0xf0402e, k).fillRect(x * TILE, y * TILE, TILE, TILE);
+    const edge = (x: number, y: number, ok: boolean, n = 1) => o.lineStyle(lw, ok ? 0xc6ffce : 0xff8a70, 0.95).strokeRect(x * TILE, y * TILE, n * TILE, n * TILE);
+    const sq = (x: number, y: number, ok: boolean) => { fill(x, y, ok); edge(x, y, ok); };
+    const tint = (ok: boolean) => (ok ? TINT_OK : TINT_BAD);
     const t = a.tool, h = a.hover;
     if (t.kind !== 'none' && a.cam.z >= 0.75) {
       const [wx, wy] = a.cam.toWorld(0, 0), nx = a.cam.w / a.cam.z / TILE + 1, ny = a.cam.h / a.cam.z / TILE + 1;
@@ -193,27 +200,29 @@ export class GameScene extends Phaser.Scene {
     if (t.kind === 'build' && h) {
       const d = t.def;
       if (d.kind === 'belt') {
-        const p = a.path(), tier = d.id === 'cinta1' ? 0 : d.id === 'cinta2' ? 1 : 2;
-        p.forEach((c, i) => { const pr = p[i - 1], sh = pr && pr.rot !== c.rot ? (pr.rot === ((c.rot + 1) & 3) ? 1 : 2) : 0; this.ghost.put(c.x * TILE, c.y * TILE, F[`belt${tier}_${sh}_${c.rot}_0`]); const k = checkPlace(a.s, d, c.x, c.y, c.rot); sq(c.x, c.y, k.ok || k.why === 'Ya está construido'); });
+        const p = a.path(), tier = d.id === 'cinta1' ? 0 : d.id === 'cinta2' ? 1 : 2, k = checkLine(a.s, d, p);
+        p.forEach((c, i) => { const pr = p[i - 1], sh = pr && pr.rot !== c.rot ? (pr.rot === ((c.rot + 1) & 3) ? 1 : 2) : 0; this.ghost.put(c.x * TILE, c.y * TILE, F[`belt${tier}_${sh}_${c.rot}_0`], tint(k.ok)); sq(c.x, c.y, k.cells[i] && (k.ok || k.cells.includes(false))); });
       } else if (d.kind === 'tunnel') {
         const e = a.tunnelEnd(d);
         if (a.drag && e) {
           const k = checkTunnel(a.s, d, a.drag.x, a.drag.y, e.x, e.y), r = k.ok ? k.rot! : e.x > a.drag.x ? 0 : e.x < a.drag.x ? 2 : e.y > a.drag.y ? 1 : 3;
-          this.ghost.put(a.drag.x * TILE, a.drag.y * TILE, F[`${d.id}_0_${r}`]); this.ghost.put(e.x * TILE, e.y * TILE, F[`${d.id}_1_${r}`]);
+          this.ghost.put(a.drag.x * TILE, a.drag.y * TILE, F[`${d.id}_0_${r}`], tint(k.ok)); this.ghost.put(e.x * TILE, e.y * TILE, F[`${d.id}_1_${r}`], tint(k.ok));
           sq(a.drag.x, a.drag.y, k.ok); sq(e.x, e.y, k.ok); o.lineStyle(lw * 2, k.ok ? 0xf2ca58 : 0xff8a70, 0.8).lineBetween(a.drag.x * TILE + 16, a.drag.y * TILE + 16, e.x * TILE + 16, e.y * TILE + 16);
-        } else { this.ghost.put(h.x * TILE, h.y * TILE, F[`${d.id}_0_${a.rot}`]); sq(h.x, h.y, checkPlace(a.s, d, h.x, h.y, a.rot).ok); }
+        } else { const ok = checkPlace(a.s, d, h.x, h.y, a.rot).ok; this.ghost.put(h.x * TILE, h.y * TILE, F[`${d.id}_0_${a.rot}`], tint(ok)); sq(h.x, h.y, ok); }
       } else {
-        const p = a.origin(d, h), k = checkPlace(a.s, d, p.x, p.y, a.rot);
-        if (d.kind === 'router') { this.ghost.put(p.x * TILE, p.y * TILE, F.rbase); this.ghost.put(p.x * TILE, p.y * TILE, F[`${d.id}_${a.rot}`]); }
+        const p = a.origin(d, h), k = checkPlace(a.s, d, p.x, p.y, a.rot), col = tint(k.ok);
+        if (d.kind === 'router') { this.ghost.put(p.x * TILE, p.y * TILE, F.rbase, col); this.ghost.put(p.x * TILE, p.y * TILE, F[`${d.id}_${a.rot}`], col); }
         else {
-          this.ghost.put(p.x * TILE, p.y * TILE - OVER, F[`${d.id}_0_off`]);
+          this.ghost.put(p.x * TILE, p.y * TILE - OVER, F[`${d.id}_0_off`], col);
           for (const q of portsOf(d, p.x, p.y, a.rot)) {
-            if (d.kind !== 'nexus') this.ghost.put(q.x * TILE, q.y * TILE, F[`port${q.io === 'out' ? 1 : 0}_${q.d}`]);
+            if (d.kind !== 'nexus') this.ghost.put(q.x * TILE, q.y * TILE, F[`port${q.io === 'out' ? 1 : 0}_${q.d}`], col);
             const X = (q.x + DX[q.d]) * TILE + 16, Y = (q.y + DY[q.d]) * TILE + 16, dir = q.io === 'out' ? q.d : (q.d + 2) & 3;
             o.fillStyle(q.io === 'out' ? 0xf2ca58 : 0x8ae2c0, 0.95).fillTriangle(X + DX[dir] * 9, Y + DY[dir] * 9, X - DX[dir] * 5 + DY[dir] * 7, Y - DY[dir] * 5 + DX[dir] * 7, X - DX[dir] * 5 - DY[dir] * 7, Y - DY[dir] * 5 - DX[dir] * 7);
           }
         }
-        sq(p.x, p.y, k.ok, d.size);
+        // Si el fallo es de sitio, se marcan en rojo intenso solo las casillas que chocan.
+        clashes(a.s, d, p.x, p.y).forEach((hit, n) => fill(p.x + (n % d.size), p.y + Math.floor(n / d.size), k.ok, hit ? 0.42 : 0.2));
+        edge(p.x, p.y, k.ok, d.size);
         if (d.kind === 'extractor') this.radius(p.x, p.y, d.size, BASE_RADIUS, d.recipes!.filter(r => a.s.unl.recipes.has(r)));
       }
     }

@@ -3,13 +3,13 @@ import { newGame, step } from './game';
 import { SPACING, TPS } from './types';
 import { batchOf, machineTick, setRecipe, countSources } from './machines';
 import { checkPlace, checkTunnel, demolish, explore, gather, place, placeTunnel, upgrade } from './construction';
-import { deliver, deliverAll } from './nexus';
+import { deliverAll } from './nexus';
 import { research, techStatus } from './progression';
-import { sellReserve, setSell } from './economy';
 import { BUILDING } from './buildings';
+import { REWARD } from './rewards';
 import { TECH } from './techs';
 import { Feat, World } from './world';
-import { census, field, flat, line, put, run } from './helpers';
+import { census, field, flat, give, line, mint, put, run } from './helpers';
 import type { BeltItem } from './types';
 import type { ItemId } from './items';
 
@@ -86,11 +86,11 @@ describe('producción', () => {
     run(s, 10); expect(e.state).toBe('stopped'); expect(e.inv.mineral_hierro).toBe(4);
     e.paused = false; run(s, 9); expect(e.out.lingote_hierro).toBe(4);
   });
-  it('cambiar de receta devuelve los materiales a la mochila', () => {
+  it('cambiar de receta devuelve los materiales al inventario', () => {
     const s = flat(), e = put(s, 'fundicion', 10, 10, 0, 'hierro');
     e.inv = { mineral_hierro: 7 }; e.out = { lingote_hierro: 3 };
     setRecipe(s, e, 'cobre');
-    expect(s.backpack).toEqual({ mineral_hierro: 7, lingote_hierro: 3 });
+    expect(s.inventory.mineral_hierro).toBe(7); expect(s.inventory.lingote_hierro).toBe(1e6 + 3); expect(s.fresh).toEqual({ mineral_hierro: 7, lingote_hierro: 3 });
   });
   it('mejoras: velocidad, procesamiento, eficiencia y ahorro hacen lo que dicen', () => {
     const s = flat(), e = put(s, 'aserradero', 10, 10);
@@ -116,10 +116,10 @@ describe('cintas', () => {
   });
   it('el caudal coincide con el anunciado en los tres niveles', () => {
     for (const [id, rate] of [['cinta1', 3], ['cinta2', 6], ['cinta3', 10]] as const) {
-      const s = flat(), st = put(s, 'almacen', 10, 10); st.out = { madera: 1e6 };
+      const s = mint(flat()), st = put(s, 'almacen', 10, 10); st.out = { madera: 1e6 };
       line(s, 12, 10, 19, 10, false, id); put(s, 'comercio', 20, 10);
       run(s, 20); const c = s.credits; run(s, 60);
-      expect((s.credits - c) / 60 / rate, id).toBeGreaterThan(0.97); expect((s.credits - c) / 60 / rate).toBeLessThan(1.03);
+      const v = (s.credits - c) / REWARD.madera / 60 / rate; expect(v, id).toBeGreaterThan(0.97); expect(v).toBeLessThan(1.03);
     }
   });
   it('una incorporación lateral saturada reparte el turno entre las dos entradas', () => {
@@ -150,14 +150,14 @@ describe('cintas', () => {
     expect(q.map(o => Object.keys(o))).toEqual([['carbon'], ['piedra'], ['madera']]);
   });
   it('una rama atascada de un divisor no detiene a las demás', () => {
-    const s = flat(), a = put(s, 'almacen', 10, 10); a.out = { madera: 5000 };
+    const s = mint(flat()), a = put(s, 'almacen', 10, 10); a.out = { madera: 5000 };
     line(s, 12, 10, 14, 10); put(s, 'divisor', 15, 10); line(s, 15, 11, 15, 14); line(s, 16, 10, 20, 10); put(s, 'comercio', 21, 10);
-    run(s, 60); const c = s.credits; run(s, 60); expect((s.credits - c) / 60).toBeGreaterThan(2.9);
+    run(s, 60); const c = s.credits; run(s, 60); expect((s.credits - c) / REWARD.madera / 60).toBeGreaterThan(2.9);
   });
   it('mejorar una cinta conserva los objetos que llevaba', () => {
     const s = flat(), b = line(s, 10, 10, 12, 10); b[1].items.push(it_('eje', 100));
     const n = put(s, 'cinta2', 11, 10, 0);
-    expect(n.items.length).toBe(1); expect(s.backpack.eje).toBeUndefined();
+    expect(n.items.length).toBe(1); expect(s.inventory.eje).toBe(1e6);
   });
 });
 
@@ -177,34 +177,22 @@ describe('túneles', () => {
     put(s, 'almacen', 12, 10); expect(checkTunnel(s, d, 10, 10, 15, 10).ok).toBe(false);
     const t = placeTunnel(s, 'tunel1', 10, 20, 15, 20)!; t.items.push(it_('eje', 500));
     demolish(s, s.ents.get(t.pair)!);
-    expect(s.ents.has(t.id)).toBe(false); expect(s.backpack.eje).toBe(1);
+    expect(s.ents.has(t.id)).toBe(false); expect(s.inventory.eje).toBe(1e6 + 1);
   });
 });
 
 describe('Nexo, economía y progresión', () => {
-  it('registra solo lo entregado; gastar o vender no baja el historial', () => {
-    const s = newGame(9);
-    s.backpack = { escudo: 3, madera: 500 };
-    deliver(s, 'escudo', 3);
-    expect(s.history).toEqual({ escudo: 3 });
-    deliverAll(s); expect(s.history.madera).toBe(500);
-    sellReserve(s, 'madera', 400); expect(s.history.madera).toBe(500); expect(s.reserve.madera).toBe(220);
-  });
   it('acepta mezclas por sus cuatro entradas y ambos Nexos comparten historial', () => {
-    const s = flat(), [n1, n2] = [...s.ents.values()];
+    const s = mint(flat()), [n1, n2] = [...s.ents.values()];
     const l = [line(s, n1.x - 5, n1.y + 1, n1.x - 1, n1.y + 1), line(s, n1.x + 7, n1.y + 1, n1.x + 3, n1.y + 1), line(s, n1.x + 1, n1.y - 5, n1.x + 1, n1.y - 1), line(s, n1.x + 1, n1.y + 7, n1.x + 1, n1.y + 3), line(s, n2.x - 5, n2.y + 1, n2.x - 1, n2.y + 1)];
     for (const b of l) b[0].items.push(it_('madera', 240), it_('eje', 120), it_('carbon', 0));
     run(s, 15);
     expect(s.history).toEqual({ madera: 5, eje: 5, carbon: 5 });
   });
-  it('venta automática respeta la reserva mínima', () => {
-    const s = newGame(9); setSell(s, 'madera', true, 50); const c = s.credits;
-    run(s, 2); expect(s.reserve.madera).toBe(50); expect(s.credits - c).toBe(70);
-  });
   it('los desbloqueos exigen historial, prerrequisitos y nivel, y no gastan el historial', () => {
     const s = newGame(9);
     expect(research(s, 'ext1')).toBe(false);
-    s.backpack = { madera: 40, piedra: 30 }; deliverAll(s);
+    give(s, { madera: 40, piedra: 30 }); deliverAll(s);
     expect(techStatus(s, TECH.ext1)).toBe('ready'); expect(research(s, 'ext1')).toBe(true);
     expect(s.unl.buildings.has('extractor_mineral')).toBe(true); expect(s.history.madera).toBe(40);
     expect(techStatus(s, TECH.ext2)).toBe('locked'); // faltan 3 tecnologías de nivel 1
@@ -213,7 +201,7 @@ describe('Nexo, economía y progresión', () => {
     const s = newGame(9), c = s.credits;
     let e = null; for (let x = 4; x < 14 && !e; x++) for (let y = -8; y < 12 && !e; y++) e = place(s, 'comercio', x, y, 0);
     expect(s.credits).toBe(c - 60); demolish(s, e!);
-    expect(s.credits).toBe(c); expect(s.reserve.madera).toBe(120); expect(s.history).toEqual({});
+    expect(s.credits).toBe(c); expect(s.inventory.madera).toBe(120 + (s.fresh.madera ?? 0)); /* más lo desbrozado */ expect(s.history).toEqual({});
   });
   it('recolección a mano y ruinas de un solo uso', () => {
     const s = flat(); s.world.setFeat(50, 50, Feat.Tree); s.world.setFeat(80, 0, Feat.Ruin);

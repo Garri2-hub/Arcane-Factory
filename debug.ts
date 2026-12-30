@@ -3,6 +3,7 @@ import { step } from './game';
 import { recomputeUnlocks } from './progression';
 import { place, planPath, placeTunnel, upgrade } from './construction';
 import { serialize } from './save';
+import { made } from './stats';
 import { TECHS } from './techs';
 import { ITEMS, type ItemId } from './items';
 import { Feat, type World } from './world';
@@ -12,11 +13,11 @@ export const sim = {
   step, serialize,
   showcase(app: App) {
     const s = app.s; app.slot = 'demo'; TECHS.forEach(t => s.techs.add(t.id)); recomputeUnlocks(s);
-    s.credits = 1e6; for (const i of ITEMS) s.reserve[i.id] = 5000;
+    s.credits = 1e6; for (const i of ITEMS) s.inventory[i.id] = 5000;
     const w = s.world as World; const clear = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (w.buildable(x, y) && w.feat(x, y)) w.setFeat(x, y, Feat.None); };
     clear(-8, -22, 28, 20);
     const line = (x0: number, y0: number, x1: number, y1: number, v = false, id = 'cinta1') => planPath(s, x0, y0, x1, y1, 0, v).forEach(c => place(s, id, c.x, c.y, c.rot));
-    const st = (x: number, y: number, k: Partial<Record<ItemId, number>>, r = 0) => { const e = place(s, 'almacen', x, y, r); if (e) e.out = { ...k }; return e; };
+    const st = (x: number, y: number, k: Partial<Record<ItemId, number>>, r = 0) => { const e = place(s, 'almacen', x, y, r); if (e) { e.out = { ...k }; for (const i in k) made(s, i as ItemId, k[i as ItemId]!); } return e; };
     const chain = (y: number, src: [number, Partial<Record<ItemId, number>>][], b: string, r: string, x: number, up = 0) => {
       const size = b === 'fundicion' || b === 'herreria' || b === 'aserradero' ? 2 : 3;
       src.forEach(([dy, k], i) => { st(x - 9 - i * 0, y + dy * 3 - (dy ? 1 : 0), k); line(x - 7, y + dy * 3 - (dy ? 1 : 0), x, y + Math.min(size - 1, i), false, up ? 'cinta2' : 'cinta1'); });

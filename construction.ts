@@ -1,7 +1,10 @@
 import { BUILDING, type BuildingDef } from './buildings';
 import { MAX_UPGRADE, upgradeCost, type UpgradeId } from './upgrades';
+import type { ItemId } from './items';
 import { cellKey, DX, DY } from './grid';
-import { add, entries, TILE_LEN, type Ent, type State } from './types';
+import { TILE_LEN, type Ent, type State } from './types';
+import { made } from './stats';
+import { collect, stow } from './inventory';
 import { Feat } from './world';
 import { canPay, pay, refund } from './economy';
 import { countSources, radiusOf, refreshRichness, BASE_RADIUS } from './machines';
@@ -13,7 +16,7 @@ const YES: Check = { ok: true };
 export function createEnt(s: State, def: BuildingDef, x: number, y: number, rot: number): Ent {
   const e: Ent = {
     id: s.nextId++, def, x, y, rot, items: [], len: TILE_LEN, rr: 0, wait: [-9, -9, -9, -9], served: [0, 0, 0, 0], seq: 0, pair: 0, isExit: false,
-    cfg: def.router === 'dist' ? ['*', '*', '*'] : [null], recipe: null, inv: {}, out: {}, prog: 0, run: 0, paused: false, state: 'norecipe',
+    cfg: def.router === 'dist' ? ['*', '*', '*'] : [null], recipe: null, inv: {}, out: {}, old: {}, prog: 0, run: 0, paused: false, state: 'norecipe',
     upg: {}, frac: {}, made: 0, rich: 0, links: [], feeders: 0,
   };
   return e;
@@ -46,12 +49,21 @@ export function checkPlace(s: State, def: BuildingDef, x: number, y: number, rot
   if (!canPay(s, def.cost)) return no('Faltan materiales o créditos');
   return YES;
 }
-/** Construir despeja árboles y rocas; el material va a la mochila. */
+/** Qué casillas del edificio chocan con algo, para pintarlas en la previsualización. */
+export function clashes(s: State, def: BuildingDef, x: number, y: number): boolean[] {
+  return Array.from({ length: def.size ** 2 }, (_, n) => {
+    const i = x + (n % def.size), j = y + Math.floor(n / def.size), o = entAt(s, i, j);
+    return !s.world.buildable(i, j) || s.world.feat(i, j) === Feat.Ruin || (!!o && !replaceable(o, def));
+  });
+}
+/** Material nuevo obtenido a mano: cuenta como producción y llega sin contribuir. */
+function gain(s: State, k: ItemId, n: number) { made(s, k, n); stow(s, k, n, n); }
+/** Construir despeja árboles y rocas; el material va al inventario. */
 function clearGround(s: State, def: BuildingDef, x: number, y: number) {
   for (let j = 0; j < def.size; j++) for (let i = 0; i < def.size; i++) {
     const f = s.world.feat(x + i, y + j);
-    if (f === Feat.Tree) add(s.backpack, 'madera', 2);
-    if (f === Feat.Rock) add(s.backpack, 'piedra', 2);
+    if (f === Feat.Tree) gain(s, 'madera', 2);
+    if (f === Feat.Rock) gain(s, 'piedra', 2);
     if (f === Feat.Tree || f === Feat.Rock || f === Feat.Bush || f === Feat.Flower) s.world.setFeat(x + i, y + j, Feat.None);
   }
 }
@@ -67,7 +79,7 @@ export function place(s: State, id: string, x: number, y: number, rot: number, r
     if (old.def.kind === 'belt' && def.kind === 'belt') { e.items = old.items; old.items = []; }
     demolish(s, old);
   }
-  pay(s, def.cost);
+  pay(s, def.cost, 'construccion');
   const v = s.world.version;
   clearGround(s, def, x, y);
   register(s, e);
@@ -100,7 +112,7 @@ export function placeTunnel(s: State, id: string, x0: number, y0: number, x1: nu
   const def = BUILDING[id], c = checkTunnel(s, def, x0, y0, x1, y1);
   if (!c.ok) return null;
   for (const [x, y] of [[x0, y0], [x1, y1]]) { const o = entAt(s, x, y); if (o) demolish(s, o); }
-  pay(s, def.cost);
+  pay(s, def.cost, 'construccion');
   const v = s.world.version;
   clearGround(s, def, x0, y0); clearGround(s, def, x1, y1);
   const a = createEnt(s, def, x0, y0, c.rot!), b = createEnt(s, def, x1, y1, c.rot!);
@@ -130,17 +142,41 @@ export function planPath(s: State, x0: number, y0: number, x1: number, y1: numbe
   return path;
 }
 
+/**
+ * Valida una línea de cintas completa: o se construye entera o no se construye.
+ * Pasar de través sobre otra cinta la cortaría, así que se rechaza (para eso están los túneles).
+ */
+export function checkLine(s: State, def: BuildingDef, path: PathCell[]): { ok: boolean; why: string; cells: boolean[]; build: number } {
+  let why = '', build = 0;
+  const cells = path.map((c, i) => {
+    const o = entAt(s, c.x, c.y);
+    if (o && o.def === def && o.rot === c.rot) return true; // ya está hecho
+    const k = checkPlace(s, def, c.x, c.y, c.rot);
+    let bad = k.ok ? '' : k.why;
+    if (!bad && o && i > 0 && (o.def.kind !== 'belt' || o.rot !== c.rot)) bad = 'Corta otra cinta: usa un túnel';
+    if (bad) { why ||= bad; return false; }
+    build++; return true;
+  });
+  if (!why && !build) why = 'Ya está construido';
+  if (!why && !canPay(s, def.cost, build)) why = 'Faltan materiales o créditos';
+  return { ok: !why, why, cells, build };
+}
+export function placeLine(s: State, def: BuildingDef, path: PathCell[]): number {
+  if (!checkLine(s, def, path).ok) return 0;
+  return path.filter(c => place(s, def.id, c.x, c.y, c.rot)).length;
+}
+
 export function demolish(s: State, e: Ent) {
   if (e.def.kind === 'nexus' && [...s.ents.values()].filter(o => o.def.kind === 'nexus').length <= 1) return false;
   const all = [e];
   if (e.def.kind === 'tunnel') { const o = s.ents.get(e.pair); if (o) all.push(o); }
   for (const o of all) {
-    for (const it of o.items) add(s.backpack, it.k, 1);
-    for (const st of [o.inv, o.out]) for (const [k, n] of entries(st)) add(s.backpack, k, n);
+    for (const it of o.items) stow(s, it.k, 1, it.s ? 0 : 1);
+    collect(s, o, 'inv'); collect(s, o, 'out');
     unregister(s, o);
   }
-  refund(s, e.def.cost);
-  for (const u in e.upg) for (let l = 1; l <= e.upg[u as UpgradeId]!; l++) refund(s, upgradeCost(e.def, u as UpgradeId, l));
+  refund(s, e.def.cost, 'construccion');
+  for (const u in e.upg) for (let l = 1; l <= e.upg[u as UpgradeId]!; l++) refund(s, upgradeCost(e.def, u as UpgradeId, l), 'mejoras');
   return true;
 }
 
@@ -161,7 +197,7 @@ export function checkUpgrade(s: State, e: Ent, u: UpgradeId): Check {
 export function upgrade(s: State, e: Ent, u: UpgradeId): boolean {
   if (!checkUpgrade(s, e, u).ok) return false;
   const l = (e.upg[u] ?? 0) + 1;
-  pay(s, upgradeCost(e.def, u, l));
+  pay(s, upgradeCost(e.def, u, l), 'mejoras');
   e.upg[u] = l;
   if (e.def.kind === 'extractor') refreshRichness(s, e);
   return true;
@@ -173,7 +209,7 @@ const HAND: Record<number, 'madera' | 'piedra' | 'mineral_hierro' | 'mineral_cob
 export function gather(s: State, x: number, y: number) {
   const k = HAND[s.world.feat(x, y)];
   if (!k || entAt(s, x, y)) return null;
-  add(s.backpack, k, 1);
+  gain(s, k, 1);
   return k;
 }
 /** Explorar unas ruinas da un hallazgo único, mayor cuanto más lejos. */
@@ -182,6 +218,6 @@ export function explore(s: State, x: number, y: number): { cr: number; crystals:
   const d = Math.hypot(x, y), cr = Math.round(120 + d * 2), crystals = Math.min(12, Math.round(d / 20));
   s.world.setFeat(x, y, Feat.None);
   s.credits += cr;
-  if (crystals) add(s.backpack, 'cristal_arcano', crystals);
+  if (crystals) gain(s, 'cristal_arcano', crystals);
   return { cr, crystals };
 }

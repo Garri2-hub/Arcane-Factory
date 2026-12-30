@@ -1,6 +1,7 @@
 import { BUILDINGS } from './buildings';
 import { ITEMS } from './items';
 import { drawBuilding, drawPort, FRAMES, HAS_SPRITE } from './art-buildings';
+import { drawHudIcon, GLYPHS, type HudIcon } from './art-icons';
 import { drawItem } from './art-items';
 import { PAL, Px } from './art-px';
 import { BELT_FRAMES, drawBelt, drawRouterBase, drawRouterTop, drawTunnel } from './art-transport';
@@ -24,6 +25,8 @@ function fx(put: (n: string, p: Px) => void) {
 export async function buildAtlas(progress: (f: number) => void): Promise<Atlas> {
   const list: [string, Px][] = [], icons: Record<string, string> = {}, put = (n: string, p: Px) => list.push([n, p]);
   for (const i of ITEMS) { const p = drawItem(i.id); put('i_' + i.id, p); put('I_' + i.id, p.scaled(1.6)); icons[i.id] = p.scaled(2).cv.toDataURL(); }
+  for (const i of ['construir', 'nexo', 'estadisticas'] as HudIcon[]) icons['hud_' + i] = drawHudIcon(i).scaled(2).cv.toDataURL();
+  for (const g in GLYPHS) icons['g_' + g] = GLYPHS[g]().scaled(2).cv.toDataURL();
   const base = drawRouterBase(); put('rbase', base);
   for (let t = 0; t < 3; t++) for (let sh = 0 as 0 | 1 | 2; sh < 3; sh++) for (let f = 0; f < BELT_FRAMES; f++) {
     const p = drawBelt(t, sh, f);

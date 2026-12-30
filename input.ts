@@ -10,7 +10,13 @@ import type { UI } from './ui';
 export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
   const pts = new Map<number, { x: number; y: number }>(), keys = new Set<string>();
   let mode: 'idle' | 'pan' | 'tool' | 'press' | 'pinch' = 'idle', sx = 0, sy = 0, px = 0, py = 0, pinch = 0, hold = 0;
-  const cell = (x: number, y: number): Cell => { const [a, b] = app.cam.toWorld(x, y); return { x: Math.floor(a / TILE), y: Math.floor(b / TILE) }; };
+  const cell = (x: number, y: number): Cell => app.cellAt(x, y);
+  // El puntero se sigue también sobre la interfaz: al elegir un edificio, la previsualización nace bajo el cursor.
+  addEventListener('pointermove', e => { app.pointer = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' }; }, true);
+  addEventListener('pointerdown', e => { app.pointer = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' }; }, true);
+  /** ¿Es un edificio que en táctil se ajusta primero y se confirma después? */
+  const aimed = () => app.tool.kind === 'build' && app.tool.def.kind !== 'belt' && app.tool.def.kind !== 'tunnel';
+  let grab: Cell | null = null, moved = false;
   const pick = (c: Cell) => {
     const e = entAt(app.s, c.x, c.y);
     if (!e) {
@@ -20,7 +26,7 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
   };
   const tap = (c: Cell) => {
     const e = entAt(app.s, c.x, c.y);
-    if (e) { app.sel = e; sfx('click'); ui.refresh(); return; }
+    if (e) { app.sel = e; sfx('click'); if (e.def.kind === 'nexus') ui.showNexus('nexos'); ui.refresh(); return; }
     if (app.s.world.feat(c.x, c.y) === Feat.Ruin) {
       const r = explore(app.s, c.x, c.y)!; sfx('research');
       ui.toast(`Ruinas exploradas: ${r.cr} créditos${r.crystals ? ` y ${r.crystals} cristales arcanos` : ''}`, 'arcane'); return;
@@ -34,16 +40,17 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
     if (!app.playing) return;
     (document.activeElement as HTMLElement | null)?.blur();
     cv.setPointerCapture(e.pointerId);
+    ui.closeFloating();
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     [sx, sy, px, py] = [e.clientX, e.clientY, e.clientX, e.clientY];
-    if (pts.size === 2) { stopHold(); app.drag = null; mode = 'pinch'; const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); return; }
+    if (pts.size === 2) { stopHold(); app.drag = null; grab = null; mode = 'pinch'; const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); return; }
     const c = cell(e.clientX, e.clientY);
     if (e.button === 1 || (e.button === 2 && app.tool.kind === 'none')) { mode = 'pan'; return; }
-    if (e.button === 2) { app.cancel(); return; }
+    if (e.button === 2) { app.stop(); ui.refresh(); return; }
     if (app.tool.kind !== 'none') {
-      // En táctil los edificios se colocan al soltar, para poder ajustar la posición.
-      if (e.pointerType === 'touch' && app.tool.kind === 'build' && app.tool.def.kind !== 'belt' && app.tool.def.kind !== 'tunnel') app.hover = c; else app.press(c);
-      mode = 'tool'; return;
+      // En táctil no hay cursor: se arrastra la previsualización y se confirma tocándola o con «Colocar».
+      if (e.pointerType === 'touch' && aimed()) { grab = c; moved = false; } else app.press(c, e.shiftKey);
+      mode = 'tool'; ui.refresh(); return;
     }
     mode = 'press'; app.hover = c;
     hold = window.setInterval(() => { if (mode === 'press') pick(cell(px, py)); }, 260);
@@ -59,7 +66,9 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
     px = e.clientX; py = e.clientY;
     if (mode === 'press' && Math.hypot(px - sx, py - sy) > 6) { mode = 'pan'; stopHold(); }
     if (mode === 'pan') app.cam.pan(dx, dy);
-    app.hover = cell(px, py);
+    const c = cell(px, py);
+    if (mode === 'tool' && grab && app.hover) { if (c.x !== grab.x || c.y !== grab.y) { app.hover = { x: app.hover.x + c.x - grab.x, y: app.hover.y + c.y - grab.y }; grab = c; moved = true; } return; }
+    app.hover = c;
   });
   const up = (e: PointerEvent) => {
     if (!pts.delete(e.pointerId)) return;
@@ -67,14 +76,17 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
     const c = cell(e.clientX, e.clientY);
     if (mode === 'pinch') { if (!pts.size) mode = 'idle'; return; }
     if (mode === 'press') tap(c);
-    if (mode === 'tool') { app.hover = c; if (e.pointerType === 'touch' && !app.drag && app.tool.kind === 'build') app.press(c); if (app.drag) app.release(); }
-    mode = 'idle';
-    if (e.pointerType === 'touch') app.hover = null;
+    if (mode === 'tool' && grab && app.hover && app.tool.kind === 'build') {
+      const o = app.origin(app.tool.def, app.hover), n = app.tool.def.size, on = c.x >= o.x && c.y >= o.y && c.x < o.x + n && c.y < o.y + n;
+      if (!moved) { if (on) app.press(app.hover); else app.hover = c; }
+    } else if (mode === 'tool' && app.drag) { app.hover = c; app.release(e.shiftKey); }
+    grab = null; mode = 'idle';
+    if (e.pointerType === 'touch' && app.tool.kind === 'none') app.hover = null;
     ui.refresh();
   };
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', e => { pts.delete(e.pointerId); stopHold(); app.drag = null; mode = 'idle'; });
-  cv.addEventListener('pointerleave', () => { if (mode === 'idle') app.hover = null; });
+  cv.addEventListener('pointerleave', () => { if (mode === 'idle' && app.tool.kind === 'none') app.hover = null; });
   cv.addEventListener('wheel', e => { e.preventDefault(); if (app.playing) app.cam.zoomStep(e.deltaY < 0 ? 1 : -1, e.clientX, e.clientY); }, { passive: false });
 
   addEventListener('keydown', e => {
@@ -82,10 +94,10 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
     const k = e.key.toLowerCase(); keys.add(k);
     if (e.repeat) return;
     const act: Record<string, () => void> = {
-      escape: () => (ui.modal ? ui.open(null) : app.tool.kind === 'none' && !app.sel ? ui.open('menu') : app.cancel()),
+      escape: () => { if (ui.modal) ui.open(null); else if (ui.building) ui.toggleBuild(false); else if (app.tool.kind !== 'none') app.stop(); else if (app.sel) app.sel = null; else ui.open('menu'); },
       r: () => { if (app.tool.kind === 'none' && app.sel) rotate(app.s, app.sel); else app.rot = (app.rot + (e.shiftKey ? 3 : 1)) & 3; },
-      f: () => { app.vertFirst = !app.vertFirst; }, q: () => app.pipette(), x: () => { app.tool = app.tool.kind === 'demolish' ? { kind: 'none' } : { kind: 'demolish' }; app.sel = null; },
-      t: () => ui.toggle('tech'), i: () => ui.toggle('inv'), e: () => ui.toggle('eco'), p: () => ui.toggle('prod'), h: () => ui.toggle('help'), v: () => { app.showIcons = !app.showIcons; },
+      f: () => { app.vertFirst = !app.vertFirst; }, q: () => app.pipette(), x: () => ui.demolish(), b: () => ui.toggleBuild(),
+      n: () => ui.showNexus(), t: () => ui.showNexus('tech'), i: () => ui.showStats('inv'), e: () => ui.showStats('eco'), p: () => ui.showStats('prod'), h: () => ui.toggle('help'), v: () => { app.showIcons = !app.showIcons; },
       ' ': () => { app.paused = !app.paused; }, '+': () => app.cam.zoomStep(1), '-': () => app.cam.zoomStep(-1),
       c: () => { app.cam.x = app.cam.y = TILE / 2; },
     };
@@ -98,9 +110,9 @@ export function bindInput(app: App, ui: UI, cv: HTMLCanvasElement) {
   const move = (t: number) => {
     const dt = Math.min(0.05, (t - lt) / 1000); lt = t;
     const v = 700 * dt, on = (...k: string[]) => k.some(x => keys.has(x));
-    if (app.playing && !ui.modal) {
+    if (app.playing && !ui.blocking) {
       const dx = Number(on('a', 'arrowleft')) - Number(on('d', 'arrowright')), dy = Number(on('w', 'arrowup')) - Number(on('s', 'arrowdown'));
-      if (dx || dy) { app.cam.pan(dx * v, dy * v); if (px || py) app.hover = cell(px, py); }
+      if (dx || dy) { app.cam.pan(dx * v, dy * v); if ((px || py) && !app.pointer.touch) app.hover = cell(app.pointer.x, app.pointer.y); }
     }
     requestAnimationFrame(move);
   };

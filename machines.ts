@@ -1,10 +1,11 @@
 import type { ItemId, Stock } from './items';
 import { EXTRACTION, RECIPE } from './recipes';
 import { UP, type UpgradeId } from './upgrades';
-import { add, entries, total, TPS, type Ent, type State } from './types';
+import { add, entries, take, total, TPS, type Ent, type State } from './types';
 import { made, used } from './stats';
-import { contribute } from './nexus';
-import { earn } from './economy';
+import { arrive } from './nexus';
+import { reward } from './economy';
+import { collect } from './inventory';
 
 const lv = (e: Ent, u: UpgradeId) => e.upg[u] ?? 0;
 export const BASE_RADIUS = 2;
@@ -60,18 +61,20 @@ export function room(e: Ent, k: ItemId): number {
 export const everAccepts = (e: Ent, k: ItemId) =>
   e.def.kind === 'nexus' || e.def.kind === 'trader' || e.def.kind === 'store' || (e.def.kind === 'machine' && !!e.recipe && !!jobOf(e.recipe).in[k]);
 
-export function store(s: State, e: Ent, k: ItemId, n: number) {
+/** Guarda `n` unidades; `old` de ellas ya se habían contribuido. */
+export function store(s: State, e: Ent, k: ItemId, n: number, old = 0) {
   if (n <= 0) return;
   switch (e.def.kind) {
-    case 'nexus': contribute(s, k, n); break;
-    case 'trader': earn(s, k, n); e.made += n; break;
-    case 'store': add(e.out, k, n); break;
-    default: add(e.inv, k, n);
+    case 'nexus': arrive(s, k, n, old); e.made += n; break;
+    // Lo ya contribuido no puede cobrarse otra vez: vuelve al inventario intacto.
+    case 'trader': reward(s, k, n - old); if (old) add(s.inventory, k, old); e.made += n - old; break;
+    case 'store': add(e.out, k, n); if (old) add(e.old, k, old); break;
+    default: add(e.inv, k, n); if (old) add(e.old, k, old);
   }
 }
-export function receive(s: State, e: Ent, k: ItemId): boolean {
+export function receive(s: State, e: Ent, k: ItemId, old = false): boolean {
   if (room(e, k) < 1) return false;
-  store(s, e, k, 1);
+  store(s, e, k, 1, old ? 1 : 0);
   return true;
 }
 
@@ -94,7 +97,7 @@ export function complete(s: State, e: Ent, j: Job, n: number) {
     let c = q * n;
     if (save) { const f = (e.frac['-' + k] ?? 0) + c * save, w = Math.floor(f); e.frac['-' + k] = f - w; c -= w; }
     c = Math.min(c, e.inv[k] ?? 0);
-    add(e.inv, k, -c); used(s, k, c);
+    add(e.inv, k, -c); take(e.old, k, c); used(s, k, c);
   }
   for (const [k, q] of entries(j.out)) {
     let c = q * n;
@@ -128,12 +131,11 @@ function tryStart(e: Ent, j: Job): boolean {
 }
 export const progressOf = (e: Ent) => (e.recipe && e.run ? Math.min(1, e.prog / (jobOf(e.recipe).time * TPS)) : 0);
 
-/** Cambia la receta; lo que sobra vuelve a la mochila, nunca se pierde. */
+/** Cambia la receta; lo que sobra vuelve al inventario, nunca se pierde. */
 export function setRecipe(s: State, e: Ent, recipe: string | null) {
   if (e.recipe === recipe) return;
   if (recipe && (!e.def.recipes?.includes(recipe) || !s.unl.recipes.has(recipe))) return;
-  for (const [k, n] of entries(e.inv)) add(s.backpack, k, n);
-  for (const [k, n] of entries(e.out)) add(s.backpack, k, n);
-  e.inv = {}; e.out = {}; e.prog = 0; e.run = 0; e.recipe = recipe;
+  collect(s, e, 'inv'); collect(s, e, 'out');
+  e.prog = 0; e.run = 0; e.recipe = recipe;
   if (e.def.kind === 'extractor') refreshRichness(s, e);
 }

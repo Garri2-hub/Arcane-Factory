@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ITEM, ITEMS, type ItemId, type Stock } from './items';
+import { ITEMS } from './items';
+import { REWARD, valueOf as val } from './rewards';
 import { EXTRACTIONS, RECIPES } from './recipes';
-import { BUILDINGS, BUILDING } from './buildings';
+import { BUILDINGS, BUILDING, CATEGORIES } from './buildings';
 import { LEVELS, PREV_LEVEL_TECHS, START_UNLOCKS, TECHS } from './techs';
 import { UPGRADES, type UpgradeId } from './upgrades';
-
-const val = (s: Stock) => Object.entries(s).reduce((a, [k, n]) => a + ITEM[k as ItemId].price * n!, 0);
 
 describe('datos centralizados', () => {
   it('el grafo de recetas no tiene ciclos', () => {
@@ -22,6 +21,17 @@ describe('datos centralizados', () => {
   it('todo producto vale más que sus ingredientes, y ninguno se dispara', () => {
     for (const r of RECIPES) { const m = val(r.out) / val(r.in); expect(m, r.id).toBeGreaterThan(1.1); expect(m, r.id).toBeLessThan(1.8); }
   });
+  it('la recompensa por segundo de trabajo crece con el nivel tecnológico', () => {
+    const gain = (l: number) => { const r = RECIPES.filter(x => x.level === l).map(x => (val(x.out) - val(x.in)) / x.time); return r.reduce((a, b) => a + b, 0) / r.length; };
+    for (let l = 3; l <= 5; l++) expect(gain(l), `nivel ${l}`).toBeGreaterThan(gain(l - 1) * 1.3);
+    for (const i of ITEMS) expect(REWARD[i.id], i.id).toBeGreaterThan(0);
+    expect(REWARD.nucleo_arcano).toBeGreaterThan(REWARD.madera * 100);
+  });
+  it('las seis categorías de construcción tienen edificios y ninguno queda fuera', () => {
+    expect(CATEGORIES.map(c => c.id)).toEqual(['extraccion', 'procesamiento', 'manufactura', 'transporte', 'almacenamiento', 'infraestructura']);
+    for (const c of CATEGORIES) expect(BUILDINGS.some(b => b.cat === c.id), c.id).toBe(true);
+    for (const b of BUILDINGS) expect(CATEGORIES.some(c => c.id === b.cat), b.id).toBe(true);
+  });
   it('cada receta pertenece a un edificio y se desbloquea', () => {
     const unl = new Set([...START_UNLOCKS.recipes, ...TECHS.flatMap(t => t.unlock?.recipes ?? [])]);
     for (const r of [...RECIPES, ...EXTRACTIONS]) { expect(BUILDINGS.some(b => b.recipes?.includes(r.id)), r.id).toBe(true); expect(unl.has(r.id), r.id).toBe(true); }
@@ -31,7 +41,7 @@ describe('datos centralizados', () => {
   it('todo material se usa en algo: receta, tecnología o construcción', () => {
     for (const i of ITEMS) {
       const u = RECIPES.some(r => i.id in r.in) || TECHS.some(t => i.id in t.need) || BUILDINGS.some(b => i.id in b.cost.items);
-      if (i.id !== 'escudo') expect(u, i.id).toBe(true); // el escudo es el producto de venta del nivel 3
+      if (i.id !== 'escudo') expect(u, i.id).toBe(true); // el escudo es el producto de recompensa del nivel 3
     }
   });
   it('los cinco niveles tienen tecnologías en las cinco ramas; 6-10 no están marcados como jugables', () => {

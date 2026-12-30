@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { deserialize, serialize } from './save';
 import { simulateOffline } from './offline';
-import { setSell } from './economy';
 import { placeTunnel, upgrade } from './construction';
 import { Feat } from './world';
+import { REWARD } from './rewards';
+import { made } from './stats';
 import type { State } from './types';
 import type { ItemId } from './items';
-import { census, field, flat, line, put, run } from './helpers';
+import { audit, census, field, flat, line, mint, put, run } from './helpers';
 
 /** Mina de hierro + carbón → fundición → Nexo, con cintas y un túnel. */
 function ironLine(): State {
@@ -47,10 +48,10 @@ describe('producción offline', () => {
   };
   it('coincide con la simulación real en una cadena con túnel (30 min y 2 h)', () => { cmp(ironLine, 1800, 'lingote_hierro'); cmp(ironLine, 7200, 'lingote_hierro'); });
   it('respeta el caudal de la cinta cuando es el cuello de botella', () => {
-    cmp(() => { const s = flat(), a = put(s, 'almacen2', -20, -1); a.out = { madera: 1e5 }; line(s, -17, 0, -2, 0); return s; }, 1800, 'madera');
+    cmp(() => { const s = mint(flat()), a = put(s, 'almacen2', -20, -1); a.out = { madera: 1e5 }; line(s, -17, 0, -2, 0); return s; }, 1800, 'madera');
   });
   it('un almacén intermedio no estrangula el flujo y uno vacío no inventa nada', () => {
-    const mk = () => { const s = flat(), a = put(s, 'almacen2', -30, -1); a.out = { madera: 5000 }; line(s, -27, 0, -15, 0); put(s, 'almacen', -14, 0); line(s, -12, 0, -2, 0); return s; };
+    const mk = () => { const s = mint(flat()), a = put(s, 'almacen2', -30, -1); a.out = { madera: 5000 }; line(s, -27, 0, -15, 0); put(s, 'almacen', -14, 0); line(s, -12, 0, -2, 0); return s; };
     const s = mk(), t0 = census(s, 'madera'); simulateOffline(s, 86400);
     expect(s.history.madera).toBe(5000); expect(census(s, 'madera')).toBe(t0);
     cmp(mk, 900, 'madera', 0.08);
@@ -73,10 +74,13 @@ describe('producción offline', () => {
       return s;
     }, 1800, 'tablon');
   });
-  it('venta automática offline con reserva mínima', () => {
-    const s = ironLine(); run(s, 120); s.reserve.lingote_hierro = 0; setSell(s, 'lingote_hierro', true, 100); const c = s.credits;
-    const r = simulateOffline(s, 7200);
-    expect(s.reserve.lingote_hierro).toBe(100); expect(s.credits).toBeGreaterThan(c); expect(r.contributed[0][0]).toBe('lingote_hierro');
+  it('paga lo contribuido sin ti y respeta las unidades que ya se contribuyeron', () => {
+    const s = ironLine(); run(s, 120); const c = s.credits, h = s.history.lingote_hierro!;
+    const r = simulateOffline(s, 7200), n = s.history.lingote_hierro! - h;
+    expect(r.contributed[0]).toEqual(['lingote_hierro', n]); expect(s.credits - c).toBeCloseTo(n * REWARD.lingote_hierro, 3); expect(audit(s)).toEqual([]);
+    const o = flat(), a = put(o, 'almacen', -20, 0); a.out = { madera: 300 }; a.old = { madera: 200 }; made(o, 'madera', 300); o.history.madera = 200; o.ledger.rewarded.madera = 200;
+    line(o, -18, 0, -2, 0); const c0 = o.credits; simulateOffline(o, 3600);
+    expect(o.history.madera).toBe(300); expect(o.credits - c0).toBeCloseTo(100 * REWARD.madera, 3); expect(a.old).toEqual({}); expect(audit(o)).toEqual([]);
   });
   it('24 h de una fábrica de 4.000 cintas y 300 máquinas se calculan rápido', () => {
     const s = flat();

@@ -1,49 +1,44 @@
-import { ITEM, type ItemId } from './items';
-import { add, entries, TPS, type State } from './types';
+import type { ItemId } from './items';
+import { REWARD } from './rewards';
+import { add, entries, HISTORY_MIN, TPS, type Spend, type State } from './types';
+import { withdraw } from './inventory';
 
-export const priceOf = (s: State, k: ItemId) => ITEM[k].price * (1 + s.unl.bonus.venta);
+export const rewardOf = (s: State, k: ItemId) => REWARD[k] * (1 + s.unl.bonus.venta);
 
-export function earn(s: State, k: ItemId, n: number) {
-  const c = priceOf(s, k) * n;
-  s.credits += c; s.stats.earned[s.stats.i] += c;
+/** Casilla del minuto actual en el historial económico. */
+export function minute(s: State): [number, number] {
+  const l = s.ledger, m = Math.floor(s.tick / (60 * TPS));
+  for (let n = Math.min(HISTORY_MIN, m - l.histEnd); n > 0; n--) l.history.push([0, 0]);
+  l.histEnd = m;
+  if (l.history.length > HISTORY_MIN) l.history.splice(0, l.history.length - HISTORY_MIN);
+  return l.history[l.history.length - 1];
+}
+/**
+ * Único punto del juego que crea dinero por materiales.
+ * Doble seguro: quien llama solo pasa unidades nuevas y, además, el libro impide pagar más de lo producido.
+ */
+export function reward(s: State, k: ItemId, n: number): number {
+  const l = s.ledger;
+  n = Math.min(n, (l.produced[k] ?? 0) - (l.rewarded[k] ?? 0));
+  if (n <= 0) return 0;
+  const c = rewardOf(s, k) * n;
+  add(l.rewarded, k, n); add(l.income, k, c);
+  l.earned += c; s.credits += c; s.stats.earned[s.stats.i] += c; minute(s)[0] += c;
   return c;
 }
-/** Venta manual desde la reserva del Nexo. No toca el historial. */
-export function sellReserve(s: State, k: ItemId, n: number): number {
-  n = Math.min(Math.floor(n), s.reserve[k] ?? 0);
-  if (n <= 0) return 0;
-  add(s.reserve, k, -n);
-  return earn(s, k, n);
-}
-export function setSell(s: State, k: ItemId, auto: boolean, min: number) {
-  s.sell[k] = { auto, min: Math.max(0, Math.floor(min) || 0) };
-}
-/** Venta automática una vez por segundo, respetando la reserva mínima. */
-export function autoSell(s: State) {
-  if (s.tick % TPS) return;
-  for (const k in s.sell) {
-    const id = k as ItemId, c = s.sell[id]!;
-    if (c.auto) sellReserve(s, id, (s.reserve[id] ?? 0) - c.min);
-  }
-}
-export const available = (s: State, k: ItemId) => (s.reserve[k] ?? 0) + (s.backpack[k] ?? 0);
+export function spend(s: State, cr: number, why: Spend) { s.credits -= cr; s.ledger.spent[why] += cr; minute(s)[1] += cr; }
 
+export const available = (s: State, k: ItemId) => s.inventory[k] ?? 0;
 export interface Cost { cr: number; items: Partial<Record<ItemId, number>> }
 export function canPay(s: State, c: Cost, n = 1): boolean {
-  if (s.credits < c.cr * n) return false;
-  return entries(c.items).every(([k, q]) => available(s, k) >= q * n);
+  return s.credits >= c.cr * n && entries(c.items).every(([k, q]) => available(s, k) >= q * n);
 }
-/** Paga con la reserva y, si falta, con la mochila. */
-export function pay(s: State, c: Cost) {
-  s.credits -= c.cr;
-  for (const [k, q] of entries(c.items)) {
-    const r = Math.min(q, s.reserve[k] ?? 0);
-    if (r) add(s.reserve, k, -r);
-    if (q - r) add(s.backpack, k, r - q);
-  }
+export function pay(s: State, c: Cost, why: Spend) {
+  spend(s, c.cr, why);
+  for (const [k, q] of entries(c.items)) withdraw(s, k, q);
 }
-export function refund(s: State, c: Cost) {
-  s.credits += c.cr;
-  // Vuelve a la reserva: no puede reentregarse, así que no infla el historial.
-  for (const [k, q] of entries(c.items)) add(s.reserve, k, q);
+/** Devolución completa. El material vuelve como ya contribuido: construir y derribar no puede dar dinero. */
+export function refund(s: State, c: Cost, why: Spend) {
+  spend(s, -c.cr, why);
+  for (const [k, q] of entries(c.items)) add(s.inventory, k, q);
 }

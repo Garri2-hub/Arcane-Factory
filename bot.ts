@@ -1,20 +1,20 @@
 import { newGame, step } from './game';
-import { add, entries, TPS, type Ent, type State } from './types';
+import { entries, TPS, type Ent, type State } from './types';
 import { BUILDING, BUILDINGS } from './buildings';
-import { ITEMS, type ItemId } from './items';
+import type { ItemId } from './items';
 import { EXTRACTIONS, RECIPE, RECIPES } from './recipes';
 import { TECHS, type TechDef } from './techs';
 import { checkPlace, place, upgrade } from './construction';
-import { sellReserve } from './economy';
+import { collect, withdraw } from './inventory';
 import { countSources, inCap, room, store } from './machines';
-import { deliver } from './nexus';
+import { deliverAll } from './nexus';
 import { research, techStatus } from './progression';
 
 export interface Log { sec: number; tech: TechDef }
 
 /**
  * Jugador automático: usa exactamente las mismas acciones que una persona (construir, recoger, rellenar,
- * entregar, vender, investigar) sobre un mundo generado, sin regalar recursos. Mueve los materiales a mano.
+ * contribuir, investigar) sobre un mundo generado, sin regalar recursos. Mueve los materiales a mano.
  */
 export function playthrough(seed: number, maxSec: number): { s: State; log: Log[] } {
   const s = newGame(seed), log: Log[] = [];
@@ -40,19 +40,14 @@ export function playthrough(seed: number, maxSec: number): { s: State; log: Log[
     const outs = (e: Ent) => Object.keys(RECIPE[e.recipe!].out) as ItemId[];
     const urgent = (e: Ent) => outs(e).some(k => want.has(k));
     // Recoger y rellenar.
-    for (const e of s.ents.values()) if (e.def.recipes) for (const [k, n] of entries(e.out)) { add(s.backpack, k, n); delete e.out[k]; }
+    for (const e of s.ents.values()) if (e.def.recipes) collect(s, e, 'out');
+    // Contribuir no gasta el material: se contribuye todo y luego se reparte entre máquinas y construcción.
+    deliverAll(s);
     const costs: Partial<Record<ItemId, number>> = {};
     for (const b of BUILDINGS) if (s.unl.buildings.has(b.id)) for (const [k, n] of entries(b.cost.items)) costs[k] = Math.max(costs[k] ?? 0, n * 2);
-    for (const [k, n] of entries(costs)) { const d = Math.min(s.backpack[k] ?? 0, n - (s.reserve[k] ?? 0)); if (d > 0) deliver(s, k, d); }
-    const machines = [...s.ents.values()].filter(e => e.def.kind === 'machine' && e.recipe && (urgent(e) || outs(e).some(k => (s.backpack[k] ?? 0) < 60))).sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || RECIPE[b.recipe!].level - RECIPE[a.recipe!].level);
-    for (const e of machines) for (const [k, q] of entries(RECIPE[e.recipe!].in)) { const n = Math.min(room(e, k), s.backpack[k] ?? 0, inCap(e, q)); if (n > 0) { add(s.backpack, k, -n); store(s, e, k, n); } }
-    // Entregar lo que pide la investigación en curso y los excedentes; vender lo que sobra de la reserva.
-    for (const { id: k } of ITEMS) {
-      const have = s.backpack[k] ?? 0, miss = Math.max(0, (g.need[k] ?? 0) - (s.history[k] ?? 0));
-      const pend = Math.max(miss, (costs[k] ?? 0) - (s.reserve[k] ?? 0), have - 60);
-      if (have > 0 && pend > 0) deliver(s, k, Math.min(have, pend));
-      sellReserve(s, k, (s.reserve[k] ?? 0) - (costs[k] ?? 0) - 40);
-    }
+    const machines = [...s.ents.values()].filter(e => e.def.kind === 'machine' && e.recipe && (urgent(e) || outs(e).some(k => (s.inventory[k] ?? 0) < 60 + (costs[k] ?? 0)))).sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || RECIPE[b.recipe!].level - RECIPE[a.recipe!].level);
+    for (const e of machines) for (const [k, q] of entries(RECIPE[e.recipe!].in)) { const n = Math.min(room(e, k), (s.inventory[k] ?? 0) - (urgent(e) ? (costs[k] ?? 0) / 2 : costs[k] ?? 0), inCap(e, q)); if (n > 0) { const w = withdraw(s, k, Math.floor(n)); store(s, e, k, w.n, w.old); } }
+    if (sec % 1800 === 0) console.log(`${sec / 60} min: ${Math.round(s.credits)} cr, ganado ${Math.round(s.ledger.earned)}, objetivo ${g.id} ${g.cr}`);
     if (techStatus(s, g) === 'ready' && research(s, g.id)) { log.push({ sec, tech: g }); last = sec; continue; }
     // Construir: extractores y una o dos máquinas por receta desbloqueada.
     const lvl = g.level;
@@ -68,5 +63,6 @@ export function playthrough(seed: number, maxSec: number): { s: State; log: Log[
     }
     if (sec % 60 === 0 && s.credits > g.cr * 1.5) for (const e of s.ents.values()) if (e.def.recipes && (e.upg.velocidad ?? 0) < 2 && upgrade(s, e, 'velocidad')) break;
   }
+  console.log(`semilla ${seed}: créditos ${Math.round(s.credits)}, ganados ${Math.round(s.ledger.earned)}, gastados ${JSON.stringify(s.ledger.spent)}, por minuto ${JSON.stringify(s.ledger.history.slice(-3))}`);
   return { s, log };
 }
