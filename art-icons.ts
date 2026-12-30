@@ -58,5 +58,8 @@ export const GLYPHS: Record<string, () => Px> = {
   girar: () => from(['..bbbb.b', '.b....bb', 'b....bbb', 'b.......', 'b......c', 'b......c', '.c....c.', '..cccc..'], G),
   esquina: () => from(['bbbbbb..', 'bbbbbb..', 'bb......', 'bb......', 'bb......', 'bb...c..', '..cccccc', '.....c..'], G),
   cancelar: () => from(['rr....rr', 'rrr..rrr', '.rrrrrr.', '..rrrr..', '..ssss..', '.ssssss.', 'sss..sss', 'ss....ss'], G),
+  mejora: () => from(['...bb...', '..baab..', '.baaaab.', 'baaaaaab', '...cc...', '...cc...', '...cc...', '...dd...'], G),
+  estrella: () => from(['...bb...', '...ab...', 'bbbaabbb', '.baaaac.', '..baac..', '.baaaac.', '.bac.bc.', 'bc....cc'], G),
+  repetir: () => from(['bbbb....', 'b..b....', 'b.cccc..', 'bbc..c..', '..c.dddd', '..ccd..d', '....d..d', '....dddd'], G),
   colocar: () => from(['.......g', '......gg', '.....gg.', 'g...gg..', 'gg.gg...', '.ggg....', '..g.....', '........'], G),
 };

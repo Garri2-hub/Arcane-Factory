@@ -46,7 +46,7 @@ function prod(ui: UI) {
   const mx = () => Math.max(1, ...l.map(i => Math.max(perMinute(s, 'made', i.id), perMinute(s, 'used', i.id))));
   return [
     h('div.tiles', null, tile(() => num(total(s.ledger.produced)), 'Producción total'), tile(() => num(sum('made')), 'Producido por minuto'), tile(() => num(total(s.ledger.consumed)), 'Consumo total'), tile(() => num(sum('used')), 'Consumido por minuto')),
-    l.length ? table('rates', ['Material', 'Producido/min', 'Consumido/min', 'Balance', 'Total producido', 'Total consumido'], l.map(({ id: k, name: n }) => h('tr', null, name(ui, k, n),
+    l.length ? table('rates', ['Material', 'Hecho por min', 'Usado por min', 'Balance', 'Total hecho', 'Total usado'], l.map(({ id: k, name: n }) => h('tr', null, name(ui, k, n),
       h('td', null, () => dec(perMinute(s, 'made', k), 0), ui.bar(() => perMinute(s, 'made', k) / mx())), h('td', null, () => dec(perMinute(s, 'used', k), 0), ui.bar(() => perMinute(s, 'used', k) / mx(), 'used')),
       h('td', null, () => { const b = perMinute(s, 'made', k) - perMinute(s, 'used', k); return (b > 0 ? '+' : '') + dec(b, 0); }), h('td', null, () => num(s.ledger.produced[k] ?? 0)), h('td', null, () => num(s.ledger.consumed[k] ?? 0))))) : h('p.dim', null, 'Todavía no se ha producido nada.'),
   ];
@@ -57,7 +57,7 @@ function inv(ui: UI) {
   return [
     h('div.tiles', null, tile(() => num(total(s.inventory)), 'En el inventario'), tile(() => num(total(P().store)), 'En almacenes'), tile(() => num(total(P().work)), 'En máquinas y cintas'), tile(() => num(total(s.fresh)), 'Sin contribuir')),
     h('p', null, 'El inventario paga construcciones y mejoras y rellena máquinas. Contribuir al Nexo no lo gasta.'),
-    l.length ? table('invs', ['Material', 'Inventario', 'Sin contribuir', 'Almacenes', 'Máquinas y cintas'], l.map(i => h('tr', null, name(ui, i.id, i.name), h('td', null, h('b', null, () => num(s.inventory[i.id] ?? 0))), h('td', null, () => num(s.fresh[i.id] ?? 0)), h('td', null, () => num(P().store[i.id] ?? 0)), h('td', null, () => num(P().work[i.id] ?? 0))))) : h('p.dim', null, 'Vacío.'),
+    l.length ? table('invs', ['Material', 'Tienes', 'Sin contri\u00adbuir', 'Alma\u00adcenes', 'Máquinas y cintas'], l.map(i => h('tr', null, name(ui, i.id, i.name), h('td', null, h('b', null, () => num(s.inventory[i.id] ?? 0))), h('td', null, () => num(s.fresh[i.id] ?? 0)), h('td', null, () => num(P().store[i.id] ?? 0)), h('td', null, () => num(P().work[i.id] ?? 0))))) : h('p.dim', null, 'Vacío.'),
   ];
 }
 function fab(ui: UI) {

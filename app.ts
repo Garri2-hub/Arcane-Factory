@@ -4,6 +4,7 @@ import { TPS, type Ent, type State } from './types';
 import { Camera, TILE } from './camera';
 import { checkLine, checkPlace, checkTunnel, demolish, entAt, place, placeLine, placeTunnel, planPath, type PathCell } from './construction';
 import { simulateOffline, type OfflineReport } from './offline';
+import { flowsOf, type Flow } from './transport';
 import { techLevel } from './progression';
 import { serialize, deserialize, migrate, SAVE_VERSION, type SaveData } from './save';
 import { putSave, getSave } from './storage';
@@ -23,6 +24,10 @@ export class App {
   tool: Tool = { kind: 'none' }; rot = 0; vertFirst = false; showIcons = true;
   /** Última posición del puntero en pantalla: ahí aparece la previsualización al elegir un edificio. */
   pointer = { x: 0, y: 0, touch: false };
+  /** En táctil, un trazo de cinta o túnel ya soltado que espera confirmación. */
+  pinned = false;
+  /** Seguir con el mismo edificio después de colocarlo. */
+  repeat = false;
   hover: Cell | null = null; drag: Cell | null = null; sel: Ent | null = null;
   alpha = 0; time = 0; private acc = 0; private last = 0; private lastSave = 0;
   saveError = '';
@@ -85,13 +90,13 @@ export class App {
 
   // ── Herramientas ──
   pick(def: BuildingDef, recipe?: string | null) {
-    this.tool = { kind: 'build', def, recipe }; this.sel = null; this.drag = null;
+    this.tool = { kind: 'build', def, recipe }; this.sel = null; this.drag = null; this.pinned = false; this.repeat = false;
     const p = this.pointer, [x, y] = p.touch || (!p.x && !p.y) ? [this.cam.w / 2, this.cam.h / 2] : [p.x, p.y];
     this.hover = this.cellAt(x, y);
   }
   cellAt(x: number, y: number): Cell { const [a, b] = this.cam.toWorld(x, y); return { x: Math.floor(a / TILE), y: Math.floor(b / TILE) }; }
   /** Sale del modo construcción o derribo sin construir nada. */
-  stop() { this.drag = null; this.tool = { kind: 'none' }; }
+  stop() { this.drag = null; this.pinned = false; this.repeat = false; this.tool = { kind: 'none' }; }
   /** ¿Se puede construir justo lo que muestra la previsualización? Es la misma regla que se aplica al colocar. */
   preview(): { ok: boolean; why: string; n: number } | null {
     const t = this.tool, h = this.hover;
@@ -101,6 +106,29 @@ export class App {
     if (t.def.kind === 'tunnel') { const e = this.tunnelEnd(t.def); k = this.drag && e ? checkTunnel(this.s, t.def, this.drag.x, this.drag.y, e.x, e.y) : checkPlace(this.s, t.def, h.x, h.y, this.rot); }
     else { const o = this.origin(t.def, h); k = checkPlace(this.s, t.def, o.x, o.y, this.rot); }
     return { ok: k.ok, why: k.ok ? '' : k.why, n: 1 };
+  }
+  /** Entradas y salidas de lo que se está previsualizando. De una línea de cintas interesan sus dos extremos. */
+  flows(): Flow[] {
+    const t = this.tool, h = this.hover;
+    if (t.kind !== 'build' || !h) return [];
+    const d = t.def;
+    if (d.kind === 'belt') {
+      const p = this.path(), a = p[0], z = p[p.length - 1];
+      return a ? [...flowsOf(d, a.x, a.y, a.rot).filter(f => f.io === 'in'), ...flowsOf(d, z.x, z.y, z.rot).filter(f => f.io === 'out')] : [];
+    }
+    if (d.kind === 'tunnel') {
+      const e = this.tunnelEnd(d), a = this.drag;
+      if (!a || !e || (a.x === e.x && a.y === e.y)) return flowsOf(d, h.x, h.y, this.rot);
+      const r = e.x > a.x ? 0 : e.x < a.x ? 2 : e.y > a.y ? 1 : 3;
+      return [...flowsOf(d, a.x, a.y, r), ...flowsOf(d, e.x, e.y, r, { isExit: true })];
+    }
+    const o = this.origin(d, h); return flowsOf(d, o.x, o.y, this.rot);
+  }
+  /** Botón «Colocar»: confirma exactamente lo que se ve. */
+  confirm() {
+    const t = this.tool; if (t.kind !== 'build' || !this.hover) return;
+    if (!this.drag) this.press(this.hover);
+    if (this.drag) this.release();
   }
   isLine(def: BuildingDef) { return def.kind === 'belt'; }
   /** Esquina superior izquierda para centrar el edificio en el cursor. */
@@ -119,7 +147,7 @@ export class App {
   }
   /** Pulsar con herramienta de construcción o derribo. Al colocar bien se sale del modo, salvo con `keep` (Mayús). */
   press(c: Cell, keep = false) {
-    this.hover = c;
+    this.hover = c; this.pinned = false;
     const t = this.tool;
     if (t.kind === 'demolish' || (t.kind === 'build' && (this.isLine(t.def) || t.def.kind === 'tunnel'))) this.drag = c;
     else if (t.kind === 'build') this.tryPlace(t.def, c, t.recipe, keep);
@@ -136,14 +164,14 @@ export class App {
       if (nexo) this.onToast('Debe quedar al menos un Nexo', 'bad');
     } else if (t.kind === 'build' && t.def.kind === 'tunnel') {
       const e = this.tunnelEnd(t.def)!, k = checkTunnel(this.s, t.def, d.x, d.y, e.x, e.y);
-      if (k.ok) { placeTunnel(this.s, t.def.id, d.x, d.y, e.x, e.y); this.placed(keep); } else this.fail(k.why);
+      if (k.ok) { placeTunnel(this.s, t.def.id, d.x, d.y, e.x, e.y); this.placed(keep); } else { this.fail(k.why); if (this.pinned) return; }
     } else if (t.kind === 'build') {
       const p = this.path(), k = checkLine(this.s, t.def, p);
-      if (k.ok) { placeLine(this.s, t.def, p); this.rot = p[p.length - 1].rot; this.placed(keep); } else this.fail(k.why);
+      if (k.ok) { placeLine(this.s, t.def, p); this.rot = p[p.length - 1].rot; this.placed(keep); } else { this.fail(k.why); if (this.pinned) return; }
     }
-    this.drag = null;
+    this.drag = null; this.pinned = false;
   }
-  private placed(keep: boolean) { sfx('place'); this.onPlaced(); if (!keep) this.stop(); }
+  private placed(keep: boolean) { sfx('place'); this.onPlaced(); if (!keep && !this.repeat) this.stop(); }
   private tryPlace(def: BuildingDef, c: Cell, recipe: string | null | undefined, keep: boolean) {
     const o = this.origin(def, c), k = checkPlace(this.s, def, o.x, o.y, this.rot);
     if (!k.ok) { this.fail(k.why); return; }

@@ -2,12 +2,12 @@ import type { Stock } from './items';
 import type { UpgradeId } from './upgrades';
 
 export type Branch = 'ext' | 'mec' | 'ene' | 'con' | 'aut';
-export const BRANCHES: { id: Branch; name: string }[] = [
-  { id: 'ext', name: 'Extracción y materiales' },
-  { id: 'mec', name: 'Ingeniería mecánica' },
-  { id: 'ene', name: 'Energía y electrónica' },
-  { id: 'con', name: 'Construcción e infraestructura' },
-  { id: 'aut', name: 'Automatización y tecnología avanzada' },
+export const BRANCHES: { id: Branch; name: string; short: string }[] = [
+  { id: 'ext', name: 'Extracción y materiales', short: 'Extracción' },
+  { id: 'mec', name: 'Ingeniería mecánica', short: 'Mecánica' },
+  { id: 'ene', name: 'Energía y electrónica', short: 'Energía' },
+  { id: 'con', name: 'Construcción e infraestructura', short: 'Construcción' },
+  { id: 'aut', name: 'Automatización y tecnología avanzada', short: 'Automatismos' },
 ];
 
 /** Los niveles 6-10 existen como datos para ampliar el juego; `ready: false` los marca como no jugables. */

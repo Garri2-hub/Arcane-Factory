@@ -19,6 +19,29 @@ export function canEnter(t: Ent, x: number, y: number, d: number): boolean {
     default: return portsOf(t.def, t.x, t.y, t.rot).some(p => p.io === 'in' && p.x === x && p.y === y && p.d === opp(d));
   }
 }
+/** Conexión en el borde de una estructura: casilla propia (x,y), lado `d` hacia fuera y si entra o sale. */
+export interface Flow { x: number; y: number; d: number; io: 'in' | 'out' }
+/**
+ * Todas las entradas y salidas de una estructura colocada o por colocar, con las mismas reglas que mueven los objetos
+ * (`canEnter` y `rebuildTopology`; lo comprueba flow.test.ts). De aquí salen las flechas de la previsualización.
+ */
+export function flowsOf(def: Ent['def'], x: number, y: number, rot: number, o: { isExit?: boolean; cfg?: Ent['cfg'] } = {}): Flow[] {
+  const f = (d: number, io: Flow['io']): Flow => ({ x, y, d: (rot + d) & 3, io });
+  switch (def.kind) {
+    case 'belt': return [f(2, 'in'), f(1, 'in'), f(3, 'in'), f(0, 'out')];
+    case 'router': return [f(2, 'in'), ...ROUTER_DIRS.filter((_, i) => def.router !== 'dist' || !o.cfg || o.cfg[i] !== null).map(d => f(d, 'out'))];
+    case 'tunnel': return [o.isExit ? f(0, 'out') : f(2, 'in')];
+    default: return portsOf(def, x, y, rot);
+  }
+}
+/** Sentido en el que avanza el material por esa conexión. */
+export const flowDir = (f: Flow) => (f.io === 'out' ? f.d : opp(f.d));
+/** ¿Encaja ya con lo que hay construido al otro lado? */
+export function flowLinked(s: State, f: Flow): boolean {
+  const x = f.x + DX[f.d], y = f.y + DY[f.d], t = s.grid.get(cellKey(x, y));
+  if (!t) return false;
+  return f.io === 'out' ? canEnter(t, x, y, f.d) : flowsOf(t.def, t.x, t.y, t.rot, t).some(o => o.io === 'out' && o.x === x && o.y === y && o.d === opp(f.d));
+}
 function link(s: State, x: number, y: number, d: number): Link | null {
   const nx = x + DX[d], ny = y + DY[d], t = s.grid.get(cellKey(nx, ny));
   return t && canEnter(t, nx, ny, d) ? { t, d } : null;
